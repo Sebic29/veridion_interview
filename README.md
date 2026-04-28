@@ -18,6 +18,8 @@ The pipeline starts automatically when Docker comes up — the three DAGs run en
 | Live dashboard | `http://localhost:8501` — KPIs, quality checks, deduplication progress |
 | Pipeline docs | `http://localhost:8088` — full technical documentation |
 
+> **Airflow credentials:** username `admin` · password `admin`  
+
 The HTML documentation is also available offline: open `docs/PIPELINE.html` directly in any browser — no server needed.
 
 **The dashboard updates automatically.** When DAG 3 finishes it writes a signal file that the dashboard polls every 10 seconds. New results appear within 10 seconds of the pipeline completing — no manual refresh needed.
