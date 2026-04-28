@@ -1,0 +1,19 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.egg-info/
+
+# Each user generates their own — contains hardcoded absolute paths
+airflow_home/
+airflow_home_local/
+airflow/
+
+# Pipeline outputs
+data/intermediate/
+data/output/
+data/versions/
+*.npy
+
+.env

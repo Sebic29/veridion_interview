@@ -1,0 +1,23 @@
+venv/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.git/
+.gitignore
+
+# Airflow local state — container uses its own /opt/airflow and each user generates their own
+airflow_home/
+airflow_home_local/
+airflow/
+
+# Pipeline outputs — mounted as a volume, not baked into image
+data/intermediate/
+data/output/
+data/versions/
+*.npy
+
+# Dev files
+.env
+.DS_Store
+*.egg-info/

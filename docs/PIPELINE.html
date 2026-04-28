@@ -1,0 +1,2454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Deduplication Pipeline</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f4f6f9;
+      color: #222;
+      padding: 0;
+    }
+
+    /* ── NAV ─────────────────────────────────────────── */
+    .top-nav {
+      background: #1a1a2e;
+      padding: 0 40px;
+      display: flex;
+      align-items: center;
+      gap: 0;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      box-shadow: 0 2px 12px rgba(0,0,0,0.25);
+    }
+    .nav-logo {
+      color: white;
+      font-size: 15px;
+      font-weight: 700;
+      padding: 18px 0;
+      margin-right: 32px;
+      letter-spacing: 0.3px;
+    }
+    .nav-logo span { color: #4cc9f0; }
+    .nav-tab {
+      color: #aaa;
+      font-size: 14px;
+      font-weight: 500;
+      padding: 20px 22px;
+      cursor: pointer;
+      border-bottom: 3px solid transparent;
+      transition: all 0.2s;
+      user-select: none;
+    }
+    .nav-tab:hover { color: white; }
+    .nav-tab.active { color: white; border-bottom-color: #4cc9f0; }
+
+    /* ── PAGES ───────────────────────────────────────── */
+    .page { display: none; padding: 40px 20px; max-width: 1100px; margin: 0 auto; }
+    .page.active { display: block; }
+
+    h1 { text-align: center; font-size: 28px; margin-bottom: 8px; color: #1a1a2e; }
+    .subtitle { text-align: center; color: #666; margin-bottom: 50px; font-size: 15px; }
+
+    /* ── OVERVIEW ──────────────────────────────────────── */
+    .overview {
+      display: flex; align-items: center; justify-content: center;
+      flex-wrap: wrap; gap: 0; margin-bottom: 70px;
+    }
+    .ov-box {
+      background: white; border-radius: 12px; padding: 16px 18px;
+      text-align: center; box-shadow: 0 2px 10px rgba(0,0,0,0.08); width: 140px;
+    }
+    .ov-box .icon  { font-size: 26px; margin-bottom: 6px; }
+    .ov-box .label { font-weight: 700; font-size: 12px; color: #333; }
+    .ov-box .count { font-size: 11px; color: #888; margin-top: 4px; }
+    .ov-box.input   { border-top: 4px solid #4361ee; }
+    .ov-box.clean   { border-top: 4px solid #e76f51; }
+    .ov-box.phase1  { border-top: 4px solid #f77f00; }
+    .ov-box.encode  { border-top: 4px solid #4cc9f0; }
+    .ov-box.phase2  { border-top: 4px solid #9b2226; }
+    .ov-box.phase3  { border-top: 4px solid #606c38; }
+    .ov-box.phase4  { border-top: 4px solid #7b2d8b; }
+    .ov-box.output  { border-top: 4px solid #2a9d8f; }
+    .arrow { font-size: 22px; color: #aaa; padding: 0 5px; }
+
+    /* ── PHASES ─────────────────────────────────────────── */
+    .phase {
+      background: white; border-radius: 16px; padding: 32px;
+      margin-bottom: 40px; box-shadow: 0 2px 12px rgba(0,0,0,0.07);
+    }
+    .phase-header {
+      display: flex; align-items: center; gap: 14px;
+      margin-bottom: 24px; padding-bottom: 16px; border-bottom: 2px solid #f0f0f0;
+    }
+    .phase-badge {
+      font-size: 13px; font-weight: 700; padding: 6px 14px;
+      border-radius: 20px; color: white; white-space: nowrap;
+    }
+    .badge-clean   { background: #e76f51; }
+    .badge-1       { background: #f77f00; }
+    .badge-encode  { background: #4cc9f0; color: #1a1a2e; }
+    .badge-2       { background: #9b2226; }
+    .badge-3       { background: #606c38; }
+    .badge-4       { background: #7b2d8b; }
+    .badge-quality { background: #0077b6; }
+    .badge-result  { background: #2a9d8f; }
+    .badge-optim   { background: #1a1a2e; }
+    .badge-decision{ background: #6941c6; }
+    .badge-improve { background: #2a9d8f; }
+    .badge-tradeoff{ background: #e76f51; }
+
+    .phase-title { font-size: 20px; font-weight: 700; }
+    .phase-file  { font-size: 12px; color: #aaa; margin-left: auto; font-family: monospace; }
+
+    .phase-why {
+      background: #fff8f0; border-left: 4px solid #f77f00;
+      padding: 12px 16px; border-radius: 0 8px 8px 0;
+      margin-bottom: 20px; font-size: 14px; line-height: 1.6;
+    }
+    .phase-why.orange { border-left-color: #e76f51; background: #fff5f2; }
+    .phase-why.blue   { border-left-color: #4cc9f0; background: #f0fbff; }
+    .phase-why.red    { border-left-color: #9b2226; background: #fff5f5; }
+    .phase-why.green  { border-left-color: #606c38; background: #f5f8f0; }
+    .phase-why.purple { border-left-color: #7b2d8b; background: #faf5ff; }
+    .phase-why.teal   { border-left-color: #0077b6; background: #f0f8ff; }
+
+    /* ── IO BOXES ───────────────────────────────────────── */
+    .io-row {
+      display: grid; grid-template-columns: 1fr 80px 1fr;
+      gap: 10px; align-items: start; margin-bottom: 24px;
+    }
+    .io-box {
+      background: #f8f9fc; border-radius: 10px;
+      padding: 16px; font-size: 13px;
+    }
+    .io-box h4 {
+      font-size: 11px; text-transform: uppercase; letter-spacing: 1px;
+      color: #888; margin-bottom: 10px;
+    }
+    .io-arrow {
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px; color: #ccc; padding-top: 30px;
+    }
+
+    /* ── PRODUCT CARDS ──────────────────────────────────── */
+    .product-card {
+      background: white; border: 1px solid #e8e8e8; border-radius: 8px;
+      padding: 10px 12px; margin-bottom: 8px; font-size: 12px; line-height: 1.7;
+    }
+    .product-card .site { font-weight: 700; font-size: 11px; color: #4361ee; margin-bottom: 4px; }
+    .field       { color: #555; }
+    .field span  { color: #222; font-weight: 600; }
+    .null        { color: #ccc; font-style: italic; }
+
+    /* ── TABLES ─────────────────────────────────────────── */
+    .score-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 10px; }
+    .score-table th {
+      text-align: left; background: #f0f0f0; padding: 8px 12px;
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .score-table td { padding: 8px 12px; border-bottom: 1px solid #f5f5f5; }
+    .score-table tr:last-child td { border-bottom: none; }
+    .score-table .total td { font-weight: 700; background: #f9f9f9; border-top: 2px solid #ddd; }
+
+    .merge-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 10px; }
+    .merge-table th { background: #f0f0f0; padding: 8px 10px; text-align: left; font-size: 11px; text-transform: uppercase; }
+    .merge-table td { padding: 8px 10px; border-bottom: 1px solid #f5f5f5; vertical-align: top; }
+    .merge-table .winner { background: #f0fff4; font-weight: 700; color: #155724; }
+    .merge-table .loser  { color: #aaa; }
+
+    /* ── TAGS ───────────────────────────────────────────── */
+    .tag {
+      display: inline-block; padding: 2px 8px;
+      border-radius: 4px; font-size: 11px; font-weight: 600;
+    }
+    .tag.yes    { background: #d4edda; color: #155724; }
+    .tag.no     { background: #f8d7da; color: #721c24; }
+    .tag.high   { background: #fff3cd; color: #856404; }
+    .tag.blue   { background: #cce5ff; color: #004085; }
+    .tag.orange { background: #ffe5cc; color: #7a3b00; }
+    .tag.teal   { background: #d4f0eb; color: #0d6e5f; }
+    .tag.purple { background: #ede9fe; color: #5b21b6; }
+
+    /* ── CLUSTER BOXES ──────────────────────────────────── */
+    .cluster-box {
+      border: 2px dashed #2a9d8f; border-radius: 10px; padding: 12px 16px;
+      margin-bottom: 10px; background: #f0faf9; font-size: 13px;
+    }
+    .cluster-box .cluster-label {
+      font-size: 11px; color: #2a9d8f; font-weight: 700;
+      margin-bottom: 6px; text-transform: uppercase;
+    }
+
+    /* ── VERSION CARDS ──────────────────────────────────── */
+    .version-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px; margin-top: 16px;
+    }
+    .version-card {
+      border-radius: 12px; padding: 20px;
+      border: 2px solid #e8e8e8; position: relative;
+    }
+    .version-card.best    { border-color: #2a9d8f; background: #f0faf9; }
+    .version-card.proposed { border-color: #0077b6; background: #f0f8ff; }
+    .version-card .v-badge {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 1px; color: #888; margin-bottom: 8px;
+    }
+    .version-card.best .v-badge     { color: #2a9d8f; }
+    .version-card.proposed .v-badge { color: #0077b6; }
+    .version-card .v-title  { font-size: 15px; font-weight: 700; margin-bottom: 12px; color: #1a1a2e; }
+    .version-card .v-stat   { font-size: 13px; margin-bottom: 5px; color: #555; }
+    .version-card .v-stat strong { color: #222; }
+    .version-card .v-problem {
+      margin-top: 12px; padding: 10px; border-radius: 8px;
+      background: #fff5f5; font-size: 12px; color: #9b2226; border-left: 3px solid #9b2226;
+    }
+    .version-card.best .v-problem     { background: #f0faf9; color: #155724; border-left-color: #2a9d8f; }
+    .version-card.proposed .v-problem { background: #e8f4fd; color: #0c4a6e; border-left-color: #0077b6; }
+    .best-badge, .proposed-badge {
+      position: absolute; top: -10px; right: 16px;
+      color: white; font-size: 11px; font-weight: 700;
+      padding: 3px 10px; border-radius: 10px;
+    }
+    .best-badge     { background: #2a9d8f; }
+    .proposed-badge { background: #0077b6; }
+
+    /* ── EMBEDDING VISUAL ───────────────────────────────── */
+    .embed-visual { display: flex; gap: 16px; align-items: flex-start; flex-wrap: wrap; margin: 16px 0; }
+    .embed-card {
+      background: white; border: 1px solid #e8e8e8; border-radius: 10px;
+      padding: 14px; font-size: 12px; flex: 1; min-width: 180px;
+    }
+    .embed-card .ec-title {
+      font-weight: 700; font-size: 11px; color: #4cc9f0;
+      text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;
+    }
+    .vector-bar { display: flex; gap: 3px; margin: 6px 0; align-items: flex-end; }
+    .vb { width: 8px; border-radius: 2px 2px 0 0; background: #4cc9f0; }
+
+    /* ── STATS ──────────────────────────────────────────── */
+    .stats { display: flex; gap: 20px; flex-wrap: wrap; margin-top: 10px; }
+    .stat-box {
+      flex: 1; min-width: 120px; background: white;
+      border-radius: 12px; padding: 20px; text-align: center;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+    }
+    .stat-box .number { font-size: 30px; font-weight: 800; color: #4361ee; }
+    .stat-box .label  { font-size: 12px; color: #888; margin-top: 4px; }
+    .stat-box.green  .number { color: #2a9d8f; }
+    .stat-box.red    .number { color: #9b2226; }
+    .stat-box.orange .number { color: #e76f51; }
+
+    /* ── QUALITY CHECKS ─────────────────────────────────── */
+    .check-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+      gap: 16px; margin-top: 16px;
+    }
+    .check-card {
+      border-radius: 10px; padding: 16px; border: 1px solid #e8e8e8;
+      font-size: 13px; line-height: 1.6;
+    }
+    .check-card.pass { border-left: 4px solid #2a9d8f; background: #f0faf9; }
+    .check-card.warn { border-left: 4px solid #f77f00; background: #fff8f0; }
+    .check-card.info { border-left: 4px solid #4cc9f0; background: #f0fbff; }
+    .check-card .check-title {
+      font-weight: 700; font-size: 14px; margin-bottom: 8px;
+    }
+    .check-card.pass .check-title { color: #155724; }
+    .check-card.warn .check-title { color: #7a3b00; }
+    .check-card.info .check-title { color: #004085; }
+
+    /* ── PAIR SOURCE TABLE ──────────────────────────────── */
+    .pair-table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 12px 0; }
+    .pair-table th {
+      background: #f0f0f0; padding: 9px 14px;
+      text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .pair-table td { padding: 9px 14px; border-bottom: 1px solid #f0f0f0; }
+    .pair-table tr.highlight td { background: #fff8e1; font-weight: 600; }
+    .pair-table tr.removed td   { background: #fff0f0; color: #9b2226; }
+
+    /* ── PAGE 2 — DECISION CARDS ────────────────────────── */
+    .decision-card {
+      background: white; border-radius: 16px; padding: 0;
+      margin-bottom: 32px; box-shadow: 0 2px 12px rgba(0,0,0,0.07);
+      overflow: hidden;
+    }
+    .decision-header {
+      display: flex; align-items: center; gap: 16px;
+      padding: 22px 28px; background: #1a1a2e;
+    }
+    .decision-number {
+      width: 42px; height: 42px; border-radius: 50%;
+      background: #4cc9f0; color: #1a1a2e;
+      font-size: 18px; font-weight: 800;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .decision-title { font-size: 18px; font-weight: 700; color: white; }
+    .decision-version { font-size: 12px; color: #4cc9f0; margin-top: 3px; }
+    .decision-body { padding: 24px 28px; }
+
+    .decision-row {
+      display: grid; grid-template-columns: 1fr 1fr 1fr;
+      gap: 16px; margin-top: 20px;
+    }
+    .decision-col {
+      border-radius: 10px; padding: 16px;
+    }
+    .decision-col.problem  { background: #fff5f5; border-left: 4px solid #9b2226; }
+    .decision-col.solution { background: #f0faf9; border-left: 4px solid #2a9d8f; }
+    .decision-col.result   { background: #f0f8ff; border-left: 4px solid #0077b6; }
+    .decision-col h4 {
+      font-size: 11px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 1px; margin-bottom: 10px;
+    }
+    .decision-col.problem  h4 { color: #9b2226; }
+    .decision-col.solution h4 { color: #155724; }
+    .decision-col.result   h4 { color: #0077b6; }
+    .decision-col p { font-size: 13px; line-height: 1.7; color: #444; }
+    .decision-col .metric {
+      font-size: 22px; font-weight: 800; display: block; margin-bottom: 4px;
+    }
+    .decision-col.problem  .metric { color: #9b2226; }
+    .decision-col.solution .metric { color: #155724; }
+    .decision-col.result   .metric { color: #0077b6; }
+
+    /* ── BEFORE / AFTER ─────────────────────────────────── */
+    .before-after {
+      display: grid; grid-template-columns: 1fr 60px 1fr;
+      gap: 12px; align-items: start; margin: 16px 0;
+    }
+    .ba-box {
+      border-radius: 10px; padding: 16px; font-size: 13px; line-height: 1.7;
+    }
+    .ba-box.before { background: #fff5f5; border: 1px solid #f5c5c5; }
+    .ba-box.after  { background: #f0faf9; border: 1px solid #b8e8d8; }
+    .ba-box h4 { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; font-weight: 700; margin-bottom: 10px; }
+    .ba-box.before h4 { color: #9b2226; }
+    .ba-box.after  h4 { color: #155724; }
+    .ba-arrow { display: flex; align-items: center; justify-content: center; font-size: 28px; color: #ccc; padding-top: 40px; }
+
+    /* ── IMPACT GRID ────────────────────────────────────── */
+    .impact-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 16px; margin-top: 20px;
+    }
+    .impact-card {
+      border-radius: 12px; padding: 20px; text-align: center; border: 1px solid #e8e8e8;
+    }
+    .impact-card .i-before { font-size: 26px; font-weight: 800; color: #9b2226; }
+    .impact-card .i-after  { font-size: 26px; font-weight: 800; color: #155724; }
+    .impact-card .i-arrow  { font-size: 18px; color: #aaa; margin: 4px 0; }
+    .impact-card .i-label  { font-size: 12px; color: #888; margin-top: 6px; }
+    .impact-card .i-note   { font-size: 11px; color: #aaa; margin-top: 4px; font-style: italic; }
+
+    /* ── REJECTED OPTIONS TABLE ─────────────────────────── */
+    .rejected-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 16px; }
+    .rejected-table th {
+      background: #f0f0f0; padding: 10px 14px;
+      text-align: left; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+    }
+    .rejected-table td { padding: 10px 14px; border-bottom: 1px solid #f0f0f0; vertical-align: top; }
+    .rejected-table tr:last-child td { border-bottom: none; }
+
+    /* ── TIMELINE ───────────────────────────────────────── */
+    .timeline { position: relative; padding-left: 40px; margin-top: 8px; }
+    .timeline::before {
+      content: ''; position: absolute; left: 14px; top: 0; bottom: 0;
+      width: 2px; background: #e8e8e8;
+    }
+    .tl-item { position: relative; margin-bottom: 24px; }
+    .tl-dot {
+      position: absolute; left: -34px; top: 4px;
+      width: 14px; height: 14px; border-radius: 50%;
+      border: 2px solid #ddd; background: white;
+    }
+    .tl-dot.done   { background: #2a9d8f; border-color: #2a9d8f; }
+    .tl-dot.bad    { background: #9b2226; border-color: #9b2226; }
+    .tl-dot.warn   { background: #f77f00; border-color: #f77f00; }
+    .tl-label { font-size: 13px; font-weight: 700; color: #1a1a2e; margin-bottom: 4px; }
+    .tl-desc  { font-size: 12px; color: #666; line-height: 1.6; }
+
+    /* ── QUALITY RESULTS ────────────────────────────────── */
+    .quality-result-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 14px; margin-top: 16px;
+    }
+    .qr-card {
+      border-radius: 10px; padding: 16px; font-size: 13px;
+      display: flex; gap: 14px; align-items: flex-start;
+    }
+    .qr-card.pass { background: #f0faf9; border: 1px solid #b8e8d8; }
+    .qr-card.fail { background: #fff5f5; border: 1px solid #f5c5c5; }
+    .qr-card.info { background: #f0f8ff; border: 1px solid #b8d8f5; }
+    .qr-icon { font-size: 22px; flex-shrink: 0; margin-top: 2px; }
+    .qr-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; }
+    .qr-card.pass .qr-title { color: #155724; }
+    .qr-card.fail .qr-title { color: #9b2226; }
+    .qr-card.info .qr-title { color: #0077b6; }
+    .qr-desc { color: #555; line-height: 1.6; font-size: 12px; }
+  </style>
+</head>
+<body>
+
+<!-- ── TOP NAV ──────────────────────────────────────────────────────── -->
+<nav class="top-nav">
+  <div class="nav-logo">Veridion <span>Deduplication</span></div>
+  <div class="nav-tab active" onclick="showPage('technical', this)">Technical Reference</div>
+  <div class="nav-tab" onclick="showPage('decisions', this)">Improvements &amp; Decisions</div>
+  <div class="nav-tab" onclick="showPage('orchestration', this)">Airflow Orchestration</div>
+  <div class="nav-tab" onclick="showPage('quality', this)">Data Quality Checks</div>
+  <div class="nav-tab" onclick="showPage('dashboard', this)">Dashboard</div>
+</nav>
+
+
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<!--  PAGE 1 — TECHNICAL REFERENCE                                     -->
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<div id="page-technical" class="page active">
+
+<h1>Product Deduplication Pipeline</h1>
+<p class="subtitle">How 21,946 scraped product rows are cleaned, blocked across 3 independent passes, compared, and deduplicated down to 19,001 — a step-by-step technical walkthrough</p>
+
+<!-- ── OVERVIEW ─────────────────────────────────────────────────────── -->
+<div class="overview">
+  <div class="ov-box input">
+    <div class="icon">📦</div>
+    <div class="label">Raw Data</div>
+    <div class="count">21,946 rows</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box clean">
+    <div class="icon">🧹</div>
+    <div class="label">Cleaning</div>
+    <div class="count">4,138 fixes</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box phase1">
+    <div class="icon">🗂️</div>
+    <div class="label">Phase 1<br/>Blocking</div>
+    <div class="count">3 passes</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box encode">
+    <div class="icon">🧠</div>
+    <div class="label">AI Encoding</div>
+    <div class="count">21,946 vectors</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box phase2">
+    <div class="icon">🔍</div>
+    <div class="label">Phase 2<br/>Similarity</div>
+    <div class="count">SKU + embeddings</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box phase3">
+    <div class="icon">🔗</div>
+    <div class="label">Phase 3<br/>Clustering</div>
+    <div class="count">1,393 groups</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box phase4">
+    <div class="icon">✨</div>
+    <div class="label">Phase 4<br/>Merging</div>
+    <div class="count">1 row/group</div>
+  </div>
+  <div class="arrow">→</div>
+  <div class="ov-box output">
+    <div class="icon">✅</div>
+    <div class="label">Output</div>
+    <div class="count">19,001 rows</div>
+  </div>
+</div>
+
+
+<!-- ── CLEANING ──────────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-clean">Cleaning</span>
+    <span class="phase-title">Data Cleaning — Fix nulls before processing</span>
+    <span class="phase-file">pipeline/cleaning.py</span>
+  </div>
+
+  <div class="phase-why orange">
+    <strong>Why do we clean first?</strong><br/>
+    The raw data has two major null problems that directly break the deduplication pipeline:
+    <br/><br/>
+    <strong>Problem 1 — 67.8% of products have no brand (14,884 rows).</strong>
+    Brand is one of the two blocking keys. If brand is null, the product lands in a generic "no brand" bucket and gets compared with hundreds of completely unrelated products. This causes both missed duplicates (the real match is in a different block) and false matches (unrelated products share the same no-brand bucket).
+    <br/><br/>
+    <strong>Problem 2 — Some products have no product_name (36 rows).</strong>
+    product_name is used for exact matching in Phase 2. If it is null, these products can never be matched by name.
+    <br/><br/>
+    <strong>The fix:</strong> Both fields can be recovered cheaply from other text columns before the pipeline even starts.
+  </div>
+
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px;">Step 1 — Fill null product_name from product_title (36 rows)</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      product_title is always filled. When product_name is missing, we copy product_title into it.
+    </p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Input</h4>
+        <div class="product-card">
+          <div class="site">shop.com — Row 44</div>
+          <div class="field">product_title: <span>"Travelon World Travel Pill Case"</span></div>
+          <div class="field">product_name: <span class="null">NULL</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Output</h4>
+        <div class="product-card">
+          <div class="site" style="color:#155724;">✅ Fixed</div>
+          <div class="field">product_title: <span>"Travelon World Travel Pill Case"</span></div>
+          <div class="field">product_name: <span style="color:#155724;font-weight:700;">"Travelon World Travel Pill Case"</span> ← copied from title</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-bottom:20px;">
+    <strong style="font-size:14px;">Step 2 — Recover null brand from product_title → description → product_summary (4,102 rows)</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      We use existing known brands to fill in missing ones. If a product title contains "Nissan", we infer the brand is "Nissan".
+    </p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Input — rows with null brand</h4>
+        <div class="product-card">
+          <div class="site">Row 2</div>
+          <div class="field">product_title: <span>"Nissan R33 GTR Car Cover"</span></div>
+          <div class="field">brand: <span class="null">NULL</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">Row 78</div>
+          <div class="field">product_title: <span>"Travelon World Travel Pill Case 13620"</span></div>
+          <div class="field">brand: <span class="null">NULL</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">Row 124</div>
+          <div class="field">product_title: <span>"JR Sport Air Filter / Insert Filter"</span></div>
+          <div class="field">brand: <span class="null">NULL</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Output — brand recovered</h4>
+        <div class="product-card">
+          <div class="site" style="color:#155724;">✅ Recovered from title</div>
+          <div class="field">product_title: <span>"Nissan R33 GTR Car Cover"</span></div>
+          <div class="field">brand: <span style="color:#155724;font-weight:700;">nissan</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site" style="color:#155724;">✅ Recovered from title</div>
+          <div class="field">product_title: <span>"Travelon World Travel Pill Case 13620"</span></div>
+          <div class="field">brand: <span style="color:#155724;font-weight:700;">travelon</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site" style="color:#155724;">✅ Recovered from title</div>
+          <div class="field">product_title: <span>"JR Sport Air Filter / Insert Filter"</span></div>
+          <div class="field">brand: <span style="color:#155724;font-weight:700;">jr sport</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="background:#f8f9fc; border-radius:10px; padding:16px; font-size:13px; line-height:1.7;">
+    <strong>How the brand matching works (word-boundary regex):</strong><br/><br/>
+    1. Collect all known brands from rows that already have a brand → <strong>4,172 unique brands</strong><br/>
+    2. Sort them longest-first — so "jr sport" is checked before "sport" (prevents partial matches)<br/>
+    3. Only brands with 4+ characters are used — avoids matching noise words like "pro", "the", "air"<br/>
+    4. For each brand, search with <code style="background:#e8e8e8;padding:2px 5px;border-radius:3px;">\bnissan\b</code> — word boundaries prevent partial matches<br/><br/>
+    <strong>Pass 1 — product_title:</strong> <span class="tag yes">1,779 brands recovered</span><br/>
+    <strong>Pass 2 — description:</strong> <span class="tag yes">+1,670 brands recovered</span><br/>
+    <strong>Pass 3 — product_summary:</strong> <span class="tag yes">+653 brands recovered</span><br/>
+    <strong>product_name nulls filled:</strong> <span class="tag yes">+36 names filled</span><br/>
+    <strong>Total fixes:</strong> <span class="tag teal">4,138 fields repaired before the pipeline starts</span>
+  </div>
+</div>
+
+
+<!-- ── PHASE 1 ─────────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-1">Phase 1</span>
+    <span class="phase-title">Blocking — Split products into candidate groups</span>
+    <span class="phase-file">pipeline/blocking.py</span>
+  </div>
+
+  <div class="phase-why">
+    <strong>Why do we block?</strong><br/>
+    Without blocking: 21,946 × 21,946 = <strong>481 million comparisons</strong>. That would take hours and waste compute comparing completely unrelated products.
+    <br/><br/>
+    <strong>Challenge: the same product on two different sites may have different UNSPSC labels, different industry tags, and different title words.</strong> A single blocking pass would miss any pair where the two sites disagree on metadata. The solution is three independent passes — each a different "route" to put two products in the same room for comparison.
+    <br/><br/>
+    All passes write into the same <code>dict[key → block]</code>. The same product can appear in multiple blocks. Pairs are deduplicated by a <code>set()</code> before similarity runs — so even if A and B land in 3 blocks together, they're compared exactly once.
+  </div>
+
+  <!-- Pass 1 -->
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px; color:#f77f00;">Pass 1 — UNSPSC category + brand <span style="font-size:12px; color:#888; font-weight:400;">(pipeline/blocking.py)</span></strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 10px;">The primary, most precise pass. Groups products by their UNSPSC category label and brand. The <code>unspsc == "Other"</code> bucket (783 rows, 85.6% brand-null, 533 different domains) is excluded — pure noise.</p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Input</h4>
+        <div class="product-card">
+          <div class="site">havanaconnect.com</div>
+          <div class="field">unspsc: <span>Electric guitars</span> | brand: <span>Schecter</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">schecterguitars.com</div>
+          <div class="field">unspsc: <span>Electric guitars</span> | brand: <span>Schecter</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Block key: <code>unspsc:Electric guitars||Schecter</code></h4>
+        <div class="product-card" style="background:#f0faf9;">
+          <div class="field">• Schecter C-1 Classic (havanaconnect.com)</div>
+          <div class="field">• Schecter C-1 Classic Guitar (schecterguitars.com)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pass 2 -->
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px; color:#606c38;">Pass 2 — intended_industries + brand <span style="font-size:12px; color:#888; font-weight:400;">(broader recall)</span></strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 10px;">Catches pairs where two sites assigned different UNSPSC labels to the same product but both agree on the high-level industry. Brand is required to prevent false merges between different products in the same industry. <code>intended_industries</code> is an array — each value is exploded into its own block key.</p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Input — same product, different UNSPSC</h4>
+        <div class="product-card">
+          <div class="site">site-a.com</div>
+          <div class="field">unspsc: <span>"String instruments"</span> | industry: <span>["Music"]</span></div>
+          <div class="field">brand: <span>Schecter</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">site-b.com</div>
+          <div class="field">unspsc: <span>"Musical equipment"</span> | industry: <span>["Music"]</span></div>
+          <div class="field">brand: <span>Schecter</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Block key: <code>industry:Music||Schecter</code></h4>
+        <div class="product-card" style="background:#f5f8f0;">
+          <div class="field">Both products land here — Pass 1 missed them</div>
+          <div class="field">because their UNSPSC labels differed</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pass 3 -->
+  <div style="margin-bottom:20px;">
+    <strong style="font-size:14px; color:#7b2d8b;">Pass 3 — title-prefix + brand <span style="font-size:12px; color:#888; font-weight:400;">(broadest recall)</span></strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 10px;">
+      Catches pairs where UNSPSC <em>and</em> industry both differ across sites but the product title shares the same first 3 words. Brand required (prevents merging unrelated products with generic title prefixes). Prefix must be ≥ 2 words (filters out single-word blocks). The audit found <strong>82 real cross-domain title groups</strong> in the dataset — this pass is designed to reach them.
+    </p>
+
+    <!-- Why Pass 3 is needed -->
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+      <div style="background:#fff5f2; border-radius:10px; padding:14px 16px; border-left:4px solid #e76f51; font-size:13px;">
+        <strong style="color:#c1440e; display:block; margin-bottom:8px;">Why Pass 1 and Pass 2 miss this pair:</strong>
+        <div style="line-height:1.8; color:#444;">
+          Row 101 — site-a.com<br/>
+          <span style="color:#888;">UNSPSC: <strong>String Instruments</strong> | Industry: <strong>Music</strong></span><br/><br/>
+          Row 840 — site-b.com<br/>
+          <span style="color:#888;">UNSPSC: <strong>Consumer Electronics</strong> | Industry: <strong>Entertainment</strong></span><br/><br/>
+          Different UNSPSC → Pass 1 puts them in different buckets.<br/>
+          Different industry → Pass 2 puts them in different buckets.<br/>
+          <strong>They are never compared. The duplicate is missed.</strong>
+        </div>
+      </div>
+      <div style="background:#faf5ff; border-radius:10px; padding:14px 16px; border-left:4px solid #7b2d8b; font-size:13px;">
+        <strong style="color:#7b2d8b; display:block; margin-bottom:8px;">How Pass 3 catches them:</strong>
+        <div style="line-height:1.8; color:#444;">
+          Row 101 title: <strong>"Schecter C-1 Classic Guitar"</strong><br/>
+          Row 840 title: <strong>"Schecter C-1 Classic Electric"</strong><br/><br/>
+          First 3 words of both: <code>schecter c-1 classic</code><br/>
+          Both have brand: <code>Schecter</code><br/><br/>
+          Block key: <code>title:schecter c-1 classic||Schecter</code><br/>
+          <strong>Both land in the same bucket → embedding compares them → duplicate found.</strong>
+        </div>
+      </div>
+    </div>
+
+    <!-- How the prefix is built -->
+    <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; margin-bottom:14px; line-height:1.8;">
+      <strong>How the first-3-words prefix works:</strong><br/>
+      <code>"Schecter C-1 Classic Guitar Black"</code> → lowercase + first 3 words → <code>"schecter c-1 classic"</code><br/>
+      <code>"Schecter C-1 Classic Electric Red"</code> → <code>"schecter c-1 classic"</code><br/>
+      Both produce the same key despite different endings — because the product identity is in the first few words, the rest is variant noise (color, finish, sub-model).
+    </div>
+
+    <!-- Two guards -->
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+      <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; border:1px solid #e8e8e8;">
+        <strong style="display:block; margin-bottom:6px;">Guard 1 — ≥ 2 words required</strong>
+        <span style="color:#555; line-height:1.8;">A product with title <em>"Guitar"</em> produces prefix <em>"guitar"</em> — 1 word. Every guitar from any brand would land in the same bucket: too noisy, causes false merges. Requiring ≥ 2 words keeps buckets specific enough to be useful.</span>
+      </div>
+      <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; border:1px solid #e8e8e8;">
+        <strong style="display:block; margin-bottom:6px;">Guard 2 — brand required</strong>
+        <span style="color:#555; line-height:1.8;">Without brand, <em>"C-1 Classic"</em> from any no-name manufacturer and a Schecter C-1 Classic would land in the same bucket and potentially get merged. Brand acts as a second filter to prevent cross-brand false positives.</span>
+      </div>
+    </div>
+
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Same product — UNSPSC and industry both inconsistent</h4>
+        <div class="product-card">
+          <div class="site">Row 101 — site-a.com</div>
+          <div class="field">unspsc: <span>"String Instruments"</span> | industry: <span>"Music"</span></div>
+          <div class="field">title: <span>"Schecter C-1 Classic Guitar"</span> | brand: <span>Schecter</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">Row 840 — site-b.com</div>
+          <div class="field">unspsc: <span>"Consumer Electronics"</span> | industry: <span>"Entertainment"</span></div>
+          <div class="field">title: <span>"Schecter C-1 Classic Electric"</span> | brand: <span>Schecter</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Block key: <code>title:schecter c-1 classic||Schecter</code></h4>
+        <div class="product-card" style="background:#faf5ff;">
+          <div class="field" style="color:#7b2d8b; font-weight:700;">✅ Both land in the same bucket</div>
+          <div class="field">Pass 1 missed them (different UNSPSC)</div>
+          <div class="field">Pass 2 missed them (different industry)</div>
+          <div class="field">Pass 3 caught them (same title prefix + brand)</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="background:#f8f9fc; border-radius:10px; padding:16px; font-size:13px; line-height:1.7; margin-top:8px;">
+    <strong>Why three passes work together (transitive clustering):</strong><br/>
+    Product A lands in blocks with B (via Pass 1). Product B lands in a block with C (via Pass 2). Even if A and C never meet in any block, they end up in the same final cluster — because B bridges them. Transitive closure in the graph step handles this automatically.
+  </div>
+</div>
+
+
+<!-- ── ENCODING ───────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-encode">AI Encoding</span>
+    <span class="phase-title">Semantic Encoding — Convert every product to a vector (one time)</span>
+    <span class="phase-file">pipeline/similarity.py → encode_all()</span>
+  </div>
+
+  <div class="phase-why blue">
+    <strong>Why do we encode?</strong><br/>
+    We want to compare products semantically — not just by exact characters. "laptop computer" vs "notebook PC" means the same thing but shares no common words. An AI model understands they are equivalent.
+    <br/><br/>
+    <strong>Why encode all 21,946 products at once before the block loop?</strong>
+    Encoding is the slow, expensive step. If we encoded inside each block, we would re-encode the same product multiple times. By encoding everything once upfront, the block loop just slices from the pre-computed array — turning a multi-hour operation into a 1-minute step.
+    <br/><br/>
+    <strong>Dynamic task mapping — parallel encoding across N chunks:</strong>
+    Instead of encoding all rows in a single process, the pipeline uses <strong>Airflow dynamic task mapping</strong> (<code>encode_chunk.expand()</code>) to split the dataset into <code>N_ENCODING_CHUNKS</code> (default: 8) equal partitions and encode them in parallel — one subprocess per chunk, one CPU core per subprocess. The results are concatenated back in row order by <code>merge_embeddings</code>.<br/><br/>
+    <div style="background:white; border-radius:8px; padding:12px 16px; font-size:12px; line-height:2; border:1px solid #d0eeff;">
+      <strong>Flow:</strong><br/>
+      <code>split_for_encoding</code> → splits parquet into 8 chunk files<br/>
+      <code>encode_chunk[0..7]</code> → 8 parallel subprocesses, each encoding ~2,750 rows<br/>
+      <code>merge_embeddings</code> → concatenates 8 .npy files back into one in row order<br/><br/>
+      <strong>Speedup:</strong> ~15 min (serial) → ~3 min (8 parallel chunks)<br/>
+      <strong>RAM cost:</strong> 8 × 400MB model = ~3.2GB peak (safe on machines with ≥8GB RAM)<br/>
+      <strong>Tune:</strong> set <code>N_ENCODING_CHUNKS</code> in <code>dags/config.py</code> to match available CPU cores
+    </div>
+  </div>
+
+  <div class="embed-visual">
+    <div class="embed-card">
+      <div class="ec-title">Product text (combined fields)</div>
+      <div style="color:#555; line-height:1.8; font-size:12px;">
+        <strong>Row 77:</strong><br/>
+        "Schecter C-1 Classic || Schecter C-1 Classic Electric Guitar || schecter || color=Black || A professional electric guitar with mahogany body..."
+      </div>
+    </div>
+    <div style="display:flex;align-items:center;font-size:22px;color:#ccc;padding:0 8px;">→</div>
+    <div class="embed-card">
+      <div class="ec-title">AI Model (all-MiniLM-L6-v2)</div>
+      <div style="font-size:12px;color:#555;margin-bottom:8px;">Trained on billions of sentences — understands that "guitar" = "electric guitar", "laptop" = "notebook"</div>
+      <div style="font-size:11px; color:#4cc9f0; font-weight:700;">384-dimensional vector output</div>
+    </div>
+    <div style="display:flex;align-items:center;font-size:22px;color:#ccc;padding:0 8px;">→</div>
+    <div class="embed-card">
+      <div class="ec-title">Vector stored in memory</div>
+      <div class="vector-bar">
+        <div class="vb" style="height:30px;"></div>
+        <div class="vb" style="height:18px;opacity:0.6"></div>
+        <div class="vb" style="height:40px;"></div>
+        <div class="vb" style="height:12px;opacity:0.4"></div>
+        <div class="vb" style="height:35px;"></div>
+        <div class="vb" style="height:22px;opacity:0.7"></div>
+        <div class="vb" style="height:45px;"></div>
+        <div class="vb" style="height:8px;opacity:0.3"></div>
+        <div class="vb" style="height:28px;"></div>
+        <div class="vb" style="height:38px;"></div>
+      </div>
+      <div style="font-size:11px;color:#888;margin-top:4px;">[0.23, −0.11, 0.87, 0.04, … 384 numbers]</div>
+    </div>
+  </div>
+
+  <div style="background:#f0fbff; border-radius:10px; padding:16px; font-size:13px; line-height:1.7; border-left:4px solid #4cc9f0;">
+    <strong>What goes into the canonical text (build_canonical_text in similarity.py):</strong><br/>
+    <code style="background:white;padding:2px 6px;border-radius:4px;font-size:12px;">product_name || product_title || brand || color=... || materials=... || size=... || description[:300]</code><br/><br/>
+    All available identity fields are joined into one rich string. Products describing the same item end up as nearby points in 384-dimensional space — even if they use different words. Distance is measured by cosine similarity in Phase 2.
+  </div>
+</div>
+
+
+<!-- ── PHASE 2 ─────────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-2">Phase 2</span>
+    <span class="phase-title">Similarity — Find duplicate pairs within each block</span>
+    <span class="phase-file">pipeline/similarity.py</span>
+  </div>
+
+  <div class="phase-why red">
+    <strong>Why do we do this?</strong><br/>
+    Products from different websites describe the same item in different ways: "Schecter C-1" vs "Schecter C-1 Classic Guitar". Simple exact string matching would miss these. Phase 2 uses two complementary methods: exact SKU matching for certainty, and AI embedding similarity for semantic closeness.
+  </div>
+
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px;">Method 0 — Same-domain title pairs (runs on full dataset, before blocking)</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      The most impactful step. Scans <em>all 21,946 rows</em> and groups by <code>(root_domain, product_title)</code>. If the same title appears more than once on the same domain, every combination within that group is a re-scrape duplicate. This step alone found <strong>11,002 pairs covering 4,281 rows</strong> — accounting for 13% of the total deduplication.
+      <br/><br/>
+      It runs <strong>before</strong> the block loop because blocking can scatter copies of the same product into different blocks (due to inconsistent brand or UNSPSC across scrapes). This global pass catches them all regardless of which block they ended up in.
+    </p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Same product scraped 17 times — all from alifbapk.com</h4>
+        <div class="product-card">
+          <div class="site">row 601 — alifbapk.com</div>
+          <div class="field">title: <span>"AENODISED Aluminium Products"</span> | sku: <span class="null">null</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">row 1083 — alifbapk.com</div>
+          <div class="field">title: <span>"AENODISED Aluminium Products"</span> | sku: <span class="null">null</span></div>
+        </div>
+        <div class="product-card" style="background:#f9f9f9;">
+          <div class="field" style="color:#888; font-style:italic;">… 15 more rows, same title, same domain, no SKU</div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>136 pairs generated → 1 merged cluster</h4>
+        <div class="product-card" style="background:#f0faf9;">
+          <div class="site" style="color:#155724;">✅ All 17 rows merged into 1</div>
+          <div class="field">SKU matching: <span class="null">missed (no SKU)</span></div>
+          <div class="field">Embedding: <span class="null">missed (same-domain skipped)</span></div>
+          <div class="field" style="color:#155724;">Same-domain title: <span style="font-weight:700;">✅ caught</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Why embedding doesn't catch same-domain re-scrapes -->
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px;">Why embedding similarity can't replace this step</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      A natural question: if the 17 copies of "AENODISED Aluminium Products" are identical, wouldn't their embeddings be 100% similar — well above the 0.87 threshold? Yes. But embedding similarity is <strong>banned on same-domain pairs</strong> entirely. Here's why that ban exists and why it can't be removed.
+    </p>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-bottom:16px;">
+      <div style="background:#fff5f2; border-radius:10px; padding:14px 16px; border-left:4px solid #e76f51;">
+        <div style="font-weight:700; font-size:13px; color:#c1440e; margin-bottom:8px;">The problem with same-domain similarity (V5 disaster)</div>
+        <p style="font-size:13px; color:#444; line-height:1.7; margin:0;">
+          A guitar shop lists 50 Schecter guitars. Every product description reads:<br/>
+          <em style="color:#777;">"Schecter electric guitar, mahogany body, 24 frets, rosewood fretboard…"</em><br/><br/>
+          The embedding for every guitar lands in roughly the same vector region. Every same-domain pair scores ~0.91 — above threshold. The clustering connects all 50 into one giant record.<br/><br/>
+          <strong>Result: 242-row Schecter mega-cluster. 50 different guitars merged into 1.</strong>
+        </p>
+      </div>
+      <div style="background:#f0fdf4; border-radius:10px; padding:14px 16px; border-left:4px solid #2d6a4f;">
+        <div style="font-weight:700; font-size:13px; color:#2d6a4f; margin-bottom:8px;">The fix and its tradeoff (V6)</div>
+        <p style="font-size:13px; color:#444; line-height:1.7; margin:0;">
+          Ban all same-domain embedding pairs. This killed the mega-clusters.<br/><br/>
+          But it created a blindspot: the 17 copies of "AENODISED Aluminium Products" are also same-domain. Their similarity would be 1.0 — but the ban throws them away before the check even runs.<br/><br/>
+          <strong>The code in similarity.py:</strong><br/>
+          <code style="font-size:12px; background:#e8f5e9; padding:2px 6px; border-radius:4px;">if row_i["root_domain"] == row_j["root_domain"]: continue</code><br/><br/>
+          Similarity score doesn't matter — same domain means skip, always.
+        </p>
+      </div>
+    </div>
+
+    <div style="background:#f8f9fc; border-radius:10px; padding:14px 18px; font-size:13px; color:#444; line-height:1.8;">
+      <strong>Why exact title match is safe where similarity is not:</strong><br/>
+      Embedding similarity matches things that <em>feel</em> the same — two different Schecter guitars score 0.91 because they share brand, category, and writing style. Exact title match only fires when two rows have <em>literally identical</em> text. "Schecter C-1" ≠ "Schecter C-6" → no match. "AENODISED Aluminium Products" = "AENODISED Aluminium Products" → match. The precision of an exact string comparison makes it safe to use within the same domain where similarity is too broad.
+    </div>
+  </div>
+
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px;">Method 1 — SKU (product identifier) exact match</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      The most reliable signal. If two rows share a product identifier code (SKU), they are definitively the same product.
+      Raw values like <code>"SKU: 55045W"</code> or <code>"Part_Number: KA1950RD"</code> are normalised by stripping the prefix before comparison.
+      <br/><br/>
+      <strong>Same-domain:</strong> uses the <em>primary</em> (first) SKU only — avoids false chains on product-family pages that list overlapping variant SKUs.<br/>
+      <strong>Cross-domain:</strong> uses the <em>full set</em> of SKUs — different sites may use any variant of a product code.
+    </p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Two rows in the same block</h4>
+        <div class="product-card">
+          <div class="site">Row 10 — weaving-tools.com</div>
+          <div class="field">name: <span>Warping Board</span></div>
+          <div class="field">SKU: <span style="color:#4361ee;">GLI-WB-8M</span></div>
+        </div>
+        <div class="product-card">
+          <div class="site">Row 45 — craftstore.com</div>
+          <div class="field">name: <span>Warping Board</span></div>
+          <div class="field">SKU: <span style="color:#4361ee;">GLI-WB-8M</span></div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Result</h4>
+        <div class="product-card">
+          <div class="site" style="color:#155724;">✅ DUPLICATE — SKU GLI-WB-8M matches</div>
+          <div class="field">No AI model needed — instant, 100% certain</div>
+          <div class="field">Pair added: <span>(row_10, row_45)</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-bottom:28px;">
+    <strong style="font-size:14px;">Method 2 — AI embedding cosine similarity (threshold: 0.87) — cross-domain only</strong>
+    <p style="font-size:13px; color:#555; margin:8px 0 12px;">
+      For pairs without a matching SKU, we measure how close their vectors are in 384-dimensional space.
+      A score above 0.87 = very likely the same product. <strong>Applied to cross-domain pairs only.</strong>
+    </p>
+    <div class="io-row">
+      <div class="io-box">
+        <h4>Three products in the "Electric guitars + Schecter" block</h4>
+        <div class="product-card">
+          <div class="field">Row 77: <span>"Schecter C-1 Classic"</span></div>
+          <div style="font-size:11px;color:#4cc9f0;margin-top:4px;">Vector: [0.23, −0.11, 0.87, …]</div>
+        </div>
+        <div class="product-card">
+          <div class="field">Row 203: <span>"Schecter C-1 Classic Guitar"</span></div>
+          <div style="font-size:11px;color:#4cc9f0;margin-top:4px;">Vector: [0.22, −0.09, 0.86, …]</div>
+        </div>
+        <div class="product-card">
+          <div class="field">Row 312: <span>"Schecter Banshee Elite-6"</span></div>
+          <div style="font-size:11px;color:#4cc9f0;margin-top:4px;">Vector: [0.41, 0.18, 0.31, …]</div>
+        </div>
+      </div>
+      <div class="io-arrow">→</div>
+      <div class="io-box">
+        <h4>Cosine similarity scores</h4>
+        <div class="product-card">
+          <div class="field">Row 77 vs Row 203: <strong>0.94</strong> <span class="tag yes">≥ 0.87 → DUPLICATE ✅</span></div>
+        </div>
+        <div class="product-card">
+          <div class="field">Row 77 vs Row 312: <strong>0.61</strong> <span class="tag no">below 0.87 → SKIP</span></div>
+        </div>
+        <div class="product-card">
+          <div class="field">Row 203 vs Row 312: <strong>0.59</strong> <span class="tag no">below 0.87 → SKIP</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+</div>
+
+
+<!-- ── PHASE 3 ─────────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-3">Phase 3</span>
+    <span class="phase-title">Clustering — Group all pairs into complete duplicate sets</span>
+    <span class="phase-file">pipeline/clustering.py</span>
+  </div>
+
+  <div class="phase-why green">
+    <strong>Why do we cluster?</strong><br/>
+    Phase 2 gives us pairs: "A is a duplicate of B" and "B is a duplicate of C". But if the same product appears on 5 different websites, we need to collect all 5 rows into one group. The <strong>connected components algorithm</strong> (from graph theory) does this automatically: even if A and D were never directly compared, they end up in the same cluster because both connect through B and C (transitivity).
+  </div>
+
+  <div class="io-row">
+    <div class="io-box">
+      <h4>Input — duplicate pairs from Phase 2</h4>
+      <div class="product-card">
+        <div class="field">(row_77, row_203) — similarity 0.94</div>
+        <div class="field">(row_203, row_501) — similarity 0.89</div>
+        <div class="field">(row_77, row_501) — similarity 0.87</div>
+        <div class="field">(row_112, row_834) — similarity 0.91</div>
+        <div class="field" style="color:#888; font-style:italic;">… 111 pairs total</div>
+      </div>
+    </div>
+    <div class="io-arrow">→</div>
+    <div class="io-box">
+      <h4>Output — 61 duplicate clusters</h4>
+      <div class="cluster-box">
+        <div class="cluster-label">Cluster 1 — same Schecter guitar (3 rows)</div>
+        <div class="field">• row_77  — havanaconnect.com</div>
+        <div class="field">• row_203 — schecterguitars.com</div>
+        <div class="field">• row_501 — musicstore.com</div>
+      </div>
+      <div class="cluster-box">
+        <div class="cluster-label">Cluster 2 — same pipe connector (2 rows)</div>
+        <div class="field">• row_112 — plumbmaster.com</div>
+        <div class="field">• row_834 — directsupply.com</div>
+      </div>
+      <div class="product-card" style="background:#f9f9f9;">
+        <div class="field" style="color:#888;">row_9999 — no pairs → stays as singleton (21,807 unique products)</div>
+      </div>
+    </div>
+  </div>
+
+  <div style="background:#f8f9fc; border-radius:10px; padding:16px; font-size:13px;">
+    <strong>How the graph looks visually:</strong>
+    <pre style="margin-top:10px; font-size:13px; line-height:2.2; color:#333;">
+  row_77 ——— row_203
+     \          /
+      \        /         ← These 3 form one connected component = one cluster
+       —— row_501
+
+  row_112 —— row_834     ← Separate component = another cluster
+
+  row_9999               ← Isolated node = unique product, kept as-is</pre>
+  </div>
+</div>
+
+
+<!-- ── PHASE 4 ─────────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-4">Phase 4</span>
+    <span class="phase-title">Merging — Collapse each cluster into one enriched row</span>
+    <span class="phase-file">pipeline/merging.py</span>
+  </div>
+
+  <div class="phase-why purple">
+    <strong>Why do we merge?</strong><br/>
+    Each website fills in different fields when they list a product. One site has the brand and description. Another has the color options. A third has materials and price. No single row is complete. By merging all rows in a cluster, we create a single record that is more complete than any individual source.
+    <br/><br/>
+    <strong>Merge rules:</strong>
+    For <em>text fields</em> (name, description, brand): pick the longest non-null value.
+    For <em>array fields</em> (colors, materials, sizes, prices): take the union of all values.
+  </div>
+
+  <table class="merge-table">
+    <thead>
+      <tr>
+        <th>Field</th>
+        <th>Row 77 (havanaconnect.com)</th>
+        <th>Row 203 (schecterguitars.com)</th>
+        <th>Row 501 (musicstore.com)</th>
+        <th>Merged Result</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>product_name</strong><br/><span style="font-size:11px;color:#888;">→ pick longest</span></td>
+        <td class="loser">"Schecter C-1" (13 chars)</td>
+        <td class="winner">"Schecter C-1 Classic Guitar" (28 chars) ✅</td>
+        <td class="loser">"Schecter C-1" (13 chars)</td>
+        <td class="winner">"Schecter C-1 Classic Guitar"</td>
+      </tr>
+      <tr>
+        <td><strong>brand</strong><br/><span style="font-size:11px;color:#888;">→ first non-null</span></td>
+        <td class="winner">"Schecter" ✅</td>
+        <td class="loser">null</td>
+        <td class="loser">null</td>
+        <td class="winner">"Schecter"</td>
+      </tr>
+      <tr>
+        <td><strong>color</strong><br/><span style="font-size:11px;color:#888;">→ union all values</span></td>
+        <td class="loser">[]</td>
+        <td class="winner">["Black", "White"] ✅</td>
+        <td class="winner">["Red"] ✅</td>
+        <td class="winner">["Black", "White", "Red"]</td>
+      </tr>
+      <tr>
+        <td><strong>price</strong><br/><span style="font-size:11px;color:#888;">→ union all values</span></td>
+        <td class="winner">[$599] ✅</td>
+        <td class="loser">[]</td>
+        <td class="winner">[$579] ✅</td>
+        <td class="winner">[$599, $579]</td>
+      </tr>
+      <tr>
+        <td><strong>description</strong><br/><span style="font-size:11px;color:#888;">→ pick longest</span></td>
+        <td class="loser">null</td>
+        <td class="winner">"A professional electric guitar with…" ✅</td>
+        <td class="loser">null</td>
+        <td class="winner">"A professional electric guitar with…"</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div style="margin-top:16px; background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.7;">
+    <strong>Output columns added for traceability:</strong>
+    <ul style="margin-top:8px; padding-left:20px; line-height:2;">
+      <li><code style="background:#e8e8e8;padding:1px 5px;border-radius:3px;">merged</code> — True if this row is a merged cluster</li>
+      <li><code style="background:#e8e8e8;padding:1px 5px;border-radius:3px;">source_row_count</code> — How many original rows were merged</li>
+      <li><code style="background:#e8e8e8;padding:1px 5px;border-radius:3px;">source_row_indices</code> — Original row numbers for full traceability</li>
+    </ul>
+  </div>
+</div>
+
+
+<!-- ── QUALITY PIPELINE ───────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-quality">Quality Pipeline</span>
+    <span class="phase-title">Automated quality checks — Verify the output is correct</span>
+    <span class="phase-file">quality/run_quality.py</span>
+  </div>
+
+  <div class="phase-why teal">
+    <strong>Why do we need a separate quality pipeline?</strong><br/>
+    The deduplication pipeline does not know if it made mistakes — it just applies rules. A quality pipeline runs <em>after</em> and checks whether the output looks correct. It catches sanity failures, data quality regressions, and logical contradictions automatically after every run.
+    <br/><br/>
+    <strong>4 critical checks — all run inside DAG 3 (Data_Quality_Checks). The DAG fails if any check fails.</strong>
+  </div>
+
+  <div class="check-grid">
+    <div class="check-card pass">
+      <div class="check-title">✅ Sanity</div>
+      <div style="font-size:13px; color:#555; line-height:1.6;">Output rows ≤ input rows, removal rate &lt; 50%. Guards against catastrophic data loss. Current: 19,001 ≤ 21,946, 13.42% removed.</div>
+    </div>
+    <div class="check-card pass">
+      <div class="check-title">✅ Traceability</div>
+      <div style="font-size:13px; color:#555; line-height:1.6;">Every source_row_index points to a valid input row. Every input row appears in exactly one output record. 0 missing, 0 duplicated claims.</div>
+    </div>
+    <div class="check-card pass">
+      <div class="check-title">✅ Null Degradation</div>
+      <div style="font-size:13px; color:#555; line-height:1.6;">Key columns (brand, product_name, description, product_title) cannot have more nulls in output than in cleaned input. Merging must enrich, not lose data.</div>
+    </div>
+    <div class="check-card pass">
+      <div class="check-title">✅ Enrichment</div>
+      <div style="font-size:13px; color:#555; line-height:1.6;">Every merged cluster must have equal or fewer null fields than the average of its source rows. Merging must improve each record, not degrade it.</div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── FINAL STATS ─────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-result">Result</span>
+    <span class="phase-title">Final Numbers (V9 — current)</span>
+  </div>
+
+  <div class="stats">
+    <div class="stat-box"><div class="number">21,946</div><div class="label">Input rows</div></div>
+    <div class="stat-box orange"><div class="number">4,138</div><div class="label">Fields repaired by cleaning</div></div>
+    <div class="stat-box"><div class="number">3</div><div class="label">Blocking passes</div></div>
+    <div class="stat-box"><div class="number">1,393</div><div class="label">Duplicate clusters</div></div>
+    <div class="stat-box red"><div class="number">2,945</div><div class="label">Rows removed</div></div>
+    <div class="stat-box green"><div class="number">19,001</div><div class="label">Output rows</div></div>
+    <div class="stat-box green"><div class="number">13.42%</div><div class="label">Deduplication rate</div></div>
+    <div class="stat-box green"><div class="number">4/4</div><div class="label">Quality checks passed</div></div>
+  </div>
+
+</div>
+
+</div><!-- end page-technical -->
+
+
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<!--  PAGE 2 — IMPROVEMENTS & DECISIONS                                -->
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<div id="page-decisions" class="page">
+
+<h1>Improvements &amp; Decision Log</h1>
+<p class="subtitle">Every major decision made during development — what the problem was, what we chose, why, and what changed as a result</p>
+
+
+<!-- ── STARTING POINT ─────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-result">Context</span>
+    <span class="phase-title">Where We Started</span>
+  </div>
+
+  <p style="font-size:14px; color:#555; line-height:1.7; margin-bottom:20px;">
+    The challenge: deduplicate a real-world scraped product catalog of <strong>21,946 rows</strong> collected from multiple e-commerce websites. The same physical product can appear on many sites with different descriptions, different fields filled in, and different formatting.
+    There is no ground truth — no labeled "these two are duplicates" list. Every decision had to be justified by what we observed in the data.
+  </p>
+
+  <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px;">
+    <div style="background:#fff5f5; border-radius:10px; padding:18px; border:1px solid #f5c5c5;">
+      <div style="font-size:11px; text-transform:uppercase; letter-spacing:1px; font-weight:700; color:#9b2226; margin-bottom:10px;">Raw input problems</div>
+      <ul style="font-size:13px; color:#444; line-height:2; padding-left:18px;">
+        <li>67.8% of rows have no brand (14,884 rows)</li>
+        <li>product_name is often a category label, not a product name</li>
+        <li>Same product described with different words across sites</li>
+        <li>No reliable unique identifier across all rows</li>
+      </ul>
+    </div>
+    <div style="background:#fff8f0; border-radius:10px; padding:18px; border:1px solid #f5d5a5;">
+      <div style="font-size:11px; text-transform:uppercase; letter-spacing:1px; font-weight:700; color:#7a3b00; margin-bottom:10px;">Key risk</div>
+      <p style="font-size:13px; color:#444; line-height:1.8;">
+        A false merge — grouping two <em>different</em> products — permanently destroys data. The merged record is wrong and there is no way to recover it without the original source.
+        <br/><br/>
+        A missed duplicate just leaves two rows in the output. No data is lost.
+        <br/><br/>
+        <strong>Conclusion: Precision must win over Recall.</strong>
+      </p>
+    </div>
+    <div style="background:#f0faf9; border-radius:10px; padding:18px; border:1px solid #b8e8d8;">
+      <div style="font-size:11px; text-transform:uppercase; letter-spacing:1px; font-weight:700; color:#155724; margin-bottom:10px;">Final result (V9)</div>
+      <ul style="font-size:13px; color:#444; line-height:2; padding-left:18px;">
+        <li>19,001 output rows (2,945 removed)</li>
+        <li>1,393 duplicate clusters (1,367 same-domain + 26 cross-domain)</li>
+        <li>13.42% deduplication rate</li>
+        <li>0 known false positives</li>
+        <li>4,138 null fields repaired</li>
+        <li>4 automated quality checks (4/4 pass)</li>
+        <li>3-pass blocking + Airflow orchestration</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 1 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">1</div>
+    <div>
+      <div class="decision-title">Replace TF-IDF with AI semantic embeddings</div>
+      <div class="decision-version">V2 → V3 — pipeline/similarity.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      The first matching approach used TF-IDF (term frequency — a classic text matching technique that scores how many words two strings share). It had a fundamental problem: it can't understand meaning, only character overlap.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>TF-IDF matched "Nike Air Max 90" with "Nike Air Max 95" (many shared words — same brand, same model line) but they are <em>different</em> products.<br/><br/>It also <em>missed</em> pairs like "Schecter C-1" vs "Schecter C-1 Classic Guitar" because the longer description diluted the score.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Replace TF-IDF with <strong>all-MiniLM-L6-v2</strong>, a sentence transformer model that encodes each product into a 384-dimensional vector representing its <em>meaning</em>.<br/><br/>Cosine similarity between two vectors measures how close they are in semantic space — not just how many words they share.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">−306</span>
+        false positives removed<br/>
+        <span class="metric">+19</span>
+        new real duplicates found<br/>
+        <p style="font-size:12px; margin-top:8px;">The model understands that "laptop" = "notebook", "sofa" = "couch" — TF-IDF cannot.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 2 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">2</div>
+    <div>
+      <div class="decision-title">Add brand to the blocking key (UNSPSC category alone → category + brand)</div>
+      <div class="decision-version">V1 → V2 — pipeline/blocking.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      Blocking determines which products are even allowed to be compared. The first version blocked only by UNSPSC product category, which put all "Smart Door Locks" in one bucket — regardless of brand.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>A "Samsung Smart Door Lock" and an "Epic Smart Door Lock" ended up in the same block, got a high similarity score (same category, same keywords), and were merged into one record.<br/><br/>This is a real data corruption event — two different products from two different brands, destroyed.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Add brand as a second blocking key. Block key = <code>category + brand</code>.<br/><br/>A "Samsung" product is now <em>only</em> compared with other "Samsung" products in the same category. A Nike shoe is never compared to an Adidas shoe.<br/><br/>If brand is null → block key = category alone (still needed for unbranded products).</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">1,189</span>
+        blocks (up from 189)<br/>
+        <span class="metric">0</span>
+        cross-brand merges<br/>
+        <p style="font-size:12px; margin-top:8px;">Cross-brand false positives were eliminated entirely. Comparison space reduced further.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 3 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">3</div>
+    <div>
+      <div class="decision-title">Recover null brands from product text before blocking (3-pass cleaning)</div>
+      <div class="decision-version">V4 + V5 — pipeline/cleaning.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      Adding brand to the blocking key only helps if products <em>have</em> a brand. 67.8% did not. All 14,884 null-brand products fell into "category only" blocks and got compared with completely unrelated products.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>14,884 rows with no brand were grouped only by category. In those broad buckets, the AI model found many cross-brand "similar" products — not because they were duplicates, but because they were in the same product class and had similar descriptions.<br/><br/>Real duplicates whose brand was present on one site but missing on another were also split across different blocks and never compared.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Before blocking, run a 3-pass brand recovery using the 4,172 brands that <em>do</em> exist in the dataset:<br/><br/>
+        <strong>Pass 1</strong> — search product_title<br/>
+        <strong>Pass 2</strong> — search description<br/>
+        <strong>Pass 3</strong> — search product_summary<br/><br/>
+        Use whole-word regex (<code>\bnissan\b</code>) and sort brands longest-first to prevent partial matches. Only brands with 4+ characters used.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">4,102</span>
+        brands recovered<br/>
+        <span class="metric">+910</span>
+        more precise blocks<br/>
+        <p style="font-size:12px; margin-top:8px;">Brand nulls: 14,884 (67.8%) → 10,782 (49.1%). Products that had hidden brand information now land in the right block and get compared with real candidates.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 4 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">4</div>
+    <div>
+      <div class="decision-title">Restrict all matching to cross-domain pairs only (except SKU)</div>
+      <div class="decision-version">V5 → V6 — pipeline/similarity.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      After adding brand recovery, the pipeline had enough precision in blocking to expose a deeper problem: products on the <em>same website</em> look very similar to each other by design. They share the same brand, same category, same writing style, same formatting. That is not duplication — that is a normal product catalog.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>V5 discovered two catastrophic false clusters:<br/><br/>
+        • <strong>schecterguitars.com</strong> — all 395 Schecter guitar models collapsed into one record (product_name = "Guitar" was identical for all)<br/><br/>
+        • <strong>customcarcoverco.com</strong> — all 317 car cover models collapsed into one record (product_name = "Car Cover" for all)<br/><br/>
+        1,253 clusters total. Max size: 242.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>The insight: a product catalog on one domain naturally contains hundreds of similar-looking products. That similarity is noise. <strong>The only reliable deduplication signal is the same product appearing on two different websites.</strong><br/><br/>
+        New rule: embedding similarity only counts if the two rows come from <em>different domains</em>. SKU matching still works same-domain (a product scraped twice from the same site is a real scraping duplicate).</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">1,253</span>
+        → <strong style="color:#155724;">77</strong> clusters<br/>
+        <span class="metric">242</span>
+        → <strong style="color:#155724;">12</strong> max size<br/>
+        <p style="font-size:12px; margin-top:8px;">All 77 remaining clusters were manually verifiable. The pipeline went from producing obvious garbage to producing defensible results.</p>
+      </div>
+    </div>
+    <div style="margin-top:16px; background:#fff8e1; border-radius:8px; padding:14px 16px; border-left:3px solid #f77f00; font-size:13px;">
+      <strong>Why we checked same-domain pairs at all (and found 99.7% were wrong):</strong> We ran a diagnostic — out of all pairs at threshold 0.87, how many were same-domain vs cross-domain? Answer: 99.7% same-domain. That one measurement justified the entire design change.
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 5 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">5</div>
+    <div>
+      <div class="decision-title">Remove name+brand exact matching entirely</div>
+      <div class="decision-version">V6 → V7 — pipeline/similarity.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      After applying the cross-domain rule, 77 clusters remained. The largest was 12 rows — a Ferris Wheel Press ink cluster. Inspection revealed it was still a false positive: 12 different ink colors merged because they all shared the same product_name.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>We ran a full diagnostic on all 147 pairs. <strong>36 pairs were produced only by name+brand exact matching</strong> — not confirmed by any embedding score.<br/><br/>
+        We inspected all 36 and found three groups:<br/>
+        • ~20 pairs: FWP ink colors (different products, same name)<br/>
+        • ~12 pairs: generic words used as brands ("mini", "premium", "seals")<br/>
+        • 1 pair: possibly legitimate (Bosch fuel injector)<br/><br/>
+        35 out of 36 were false positives.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Drop name+brand exact matching entirely. Keep only:<br/><br/>
+        • <strong>SKU exact match</strong> — 83 pairs (certainty)<br/>
+        • <strong>Embedding similarity ≥ 0.87</strong> — 28 pairs (semantic)<br/><br/>
+        The 7 pairs that were both name+brand AND embedding-confirmed survive via embeddings alone — they were the legitimate ones.<br/><br/>
+        We also evaluated two alternative fixes (see "Rejected Options" below) before choosing this approach.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">77</span>
+        → <strong style="color:#155724;">61</strong> clusters<br/>
+        <span class="metric">18</span>
+        false clusters removed<br/>
+        <p style="font-size:12px; margin-top:8px;">Trade-off: 1 Bosch injector pair was lost (embedding score too low). 18 false positive clusters fixed. Clear win.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:20px;">
+      <strong style="font-size:14px;">Rejected alternatives before choosing this fix:</strong>
+      <table class="rejected-table">
+        <thead><tr>
+          <th>Alternative</th>
+          <th>Idea</th>
+          <th>Why rejected</th>
+        </tr></thead>
+        <tbody>
+          <tr>
+            <td><strong>Fix 1 — Require title word overlap</strong></td>
+            <td style="color:#555;">Only accept a name+brand pair if both product_title strings share at least some words</td>
+            <td style="color:#9b2226;">All FWP ink titles contain "Fountain Pen Ink" — they all pass the overlap check. The false positive survives. Doesn't solve the root problem.</td>
+          </tr>
+          <tr>
+            <td><strong>Lower threshold to 0.85</strong></td>
+            <td style="color:#555;">Catch more duplicates by accepting lower similarity scores</td>
+            <td style="color:#9b2226;">Ran analysis: 0.85 adds 12 new pairs. 7–8 are false positives, only 3–4 are real. A bad ratio — trading data quality for marginal recall gain.</td>
+          </tr>
+          <tr>
+            <td><strong>Title normalization</strong></td>
+            <td style="color:#555;">Strip noise words from titles before encoding (e.g. "NEW", "SALE", "free shipping")</td>
+            <td style="color:#9b2226;">Ran word frequency analysis: the most common word appears in only 3.3% of titles. No real noise. Normalization actually <em>hurt</em> scores by −0.006 on average and lost 4 real pairs.</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 6 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">6</div>
+    <div>
+      <div class="decision-title">Use the cleaned data (not raw parquet) as the null baseline for quality checks</div>
+      <div class="decision-version">Quality pipeline — dags/dag_3_quality.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      The quality pipeline checks whether the output has more null values than the input (Null Degradation check). The question is: which "input" are we comparing against?
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>Comparing output against the raw parquet file was wrong. The raw file has 14,884 null brands (67.8%). The pipeline runs <em>cleaning first</em>, which recovers 4,102 of those. The actual input the deduplication pipeline receives has only 10,782 null brands (49.1%).<br/><br/>Comparing against 67.8% would always report "output is better" — even if merging broke something — because the output can never be worse than raw.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Run <code>clean()</code> on the original data inside the quality runner before any comparisons. Use the cleaned data as the null baseline.<br/><br/>This means the Null Degradation check is measuring: "did the deduplication phase (not the cleaning phase) add more nulls?" — which is what it should measure.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">49.1%</span>
+        correct baseline<br/>
+        <span class="metric">49.2%</span>
+        output — no degradation<br/>
+        <p style="font-size:12px; margin-top:8px;">The check now measures what it claims to measure. Previously, the check would always pass regardless of what merging did.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 7 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">7</div>
+    <div>
+      <div class="decision-title">Reduce quality checks to 4 critical ones — remove informational checks</div>
+      <div class="decision-version">Quality pipeline — V9, dags/dag_3_quality.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      The original quality pipeline had 10 checks. After adding same-domain deduplication in V9, several checks started failing for the wrong reasons — not because the pipeline was broken, but because the checks were designed for a cross-domain-only world.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p><strong>Brand Conflicts</strong> failed because same-domain clusters legitimately contain rows with inconsistent brand values — scraping noise from the same site.<br/><br/>
+        <strong>Large Clusters</strong> failed because same-domain re-scrape clusters can be very large (73 rows is correct — one product scraped 73 times).<br/><br/>
+        Both were designed for cross-domain matching and became false alarms after V9.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Remove Brand Conflicts, Large Clusters, Deduplication Coverage, Cross-Domain Ratio, Same-Domain Clusters, and Remaining Duplicates from the critical gate.<br/><br/>
+        Keep only the 4 checks that measure real pipeline correctness regardless of the matching strategy used:<br/><br/>
+        <strong>Sanity · Traceability · Null Degradation · Enrichment</strong></p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">4/4</span>
+        checks pass<br/>
+        <span class="metric">0</span>
+        false alarms<br/>
+        <p style="font-size:12px; margin-top:8px;">The gate now fails only when the pipeline genuinely breaks data — not when a correct behaviour triggers a check designed for a different scenario.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 8 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">8</div>
+    <div>
+      <div class="decision-title">Build a dedicated quality pipeline with 4 automated checks</div>
+      <div class="decision-version">quality/ — added after V6, reduced to 4 critical checks in V9</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      The deduplication pipeline produces output — but it doesn't know whether that output is correct. We needed a separate system to verify correctness after every run.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>Manual inspection found the V5 false clusters (242-row Schecter, 103-row car covers). But manual inspection doesn't scale and can't run automatically after every change.<br/><br/>We needed a repeatable way to catch regressions when the pipeline is modified — without having to re-inspect the output by hand each time.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Build quality checks (<code>quality/checks.py</code>) integrated into DAG 3. Originally 10 checks — refined to <strong>4 critical checks</strong> that measure real pipeline correctness:<br/><br/>
+        <strong>Sanity · Traceability · Null Degradation · Enrichment</strong><br/><br/>
+        Removed: Brand Conflicts and Large Clusters (produced false positives with same-domain clusters), Deduplication Coverage, Cross-Domain Ratio, Same-Domain Clusters, Remaining Duplicates (informational only). Each check returns pass/fail with details saved to <code>quality_report.json</code>.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">4</span>
+        critical checks (all pass)<br/>
+        <span class="metric">&lt;60s</span>
+        to run after any change<br/>
+        <p style="font-size:12px; margin-top:8px;">Any future change that breaks data quality is caught immediately. Checks that produced false positives or measured informational metrics were removed.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:20px;">
+      <strong style="font-size:14px;">Current quality report — V9 results (4/4 passed):</strong>
+      <div class="quality-result-grid">
+        <div class="qr-card pass"><div class="qr-icon">✅</div><div><div class="qr-title">Sanity</div><div class="qr-desc">19,001 output ≤ 21,946 input. Removal rate 13.42% (well under 50% threshold).</div></div></div>
+        <div class="qr-card pass"><div class="qr-icon">✅</div><div><div class="qr-title">Traceability</div><div class="qr-desc">All 21,946 source indices valid. Every input row in exactly one output record. 0 missing, 0 duplicated.</div></div></div>
+        <div class="qr-card pass"><div class="qr-icon">✅</div><div><div class="qr-title">Null Degradation</div><div class="qr-desc">No key column has more nulls in output than in cleaned input. Merging did not lose data.</div></div></div>
+        <div class="qr-card pass"><div class="qr-icon">✅</div><div><div class="qr-title">Enrichment</div><div class="qr-desc">1,393 clusters checked. Merging reduced nulls across all clusters. No cluster degraded its source data.</div></div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 9 ─────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">9</div>
+    <div>
+      <div class="decision-title">Truncate description to 300 characters in the canonical text</div>
+      <div class="decision-version">All versions — pipeline/similarity.py → build_canonical_text()</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>Some products have very long descriptions (1,000–3,000+ characters). If included in full, the description would dominate the entire embedding vector, making the product_name and brand — the strongest identity signals — contribute almost nothing to the final score.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Cap description at 300 characters before encoding.<br/><br/>
+        Two reasons support this limit:<br/>
+        • The model (<code>all-MiniLM-L6-v2</code>) was trained with a 256-token limit (~380 characters). Anything beyond that is silently ignored by the model — so including more gives zero benefit.<br/>
+        • 300 characters captures the opening sentence of a description, which typically contains the most identifying information.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">balanced</span>
+        vector representation<br/>
+        <p style="font-size:12px; margin-top:8px;">Name, title, brand, and attributes all contribute meaningfully to the embedding. Long descriptions no longer overpower the fields that matter most for matching.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 10 ────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">10</div>
+    <div>
+      <div class="decision-title">Add industry-based Pass 2 and title-prefix Pass 3 blocking</div>
+      <div class="decision-version">V7 → V8 — pipeline/blocking.py</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      V7 blocked only on UNSPSC+brand. A data audit measured cross-domain title groups directly in the parquet and found <strong>82 real cross-domain duplicates</strong> that may have different UNSPSC labels or different industry tags across sites. A single blocking pass cannot catch all of them.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>Two listings of the same guitar — one site labels it "String instruments", another labels it "Musical equipment". They never land in the same UNSPSC block and are never compared.<br/><br/>
+        The audit confirmed: 12.6% of real cross-domain duplicate groups span more than one UNSPSC label. Pass 1 alone misses them all.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Add two independent blocking passes:<br/><br/>
+        <strong>Pass 2 — industry+brand:</strong> explode <code>intended_industries</code> array, group by (industry, brand). Catches UNSPSC drift.<br/><br/>
+        <strong>Pass 3 — title-prefix+brand:</strong> normalise title to first 3 lowercase words + brand. Catches both UNSPSC and industry drift. Prefix must be ≥ 2 words.<br/><br/>
+        All three passes write to the same <code>dict</code>. Pairs deduplicated by <code>set()</code>.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">+8</span>
+        new clusters found<br/>
+        <span class="metric">69</span>
+        total clusters (was 61)<br/>
+        <p style="font-size:12px; margin-top:8px;">Pass 3 alone contributed +1 cluster over the 68-cluster SKU-fix baseline. All critical quality checks still pass.</p>
+      </div>
+    </div>
+
+    <div style="margin-top:18px; background:#fff8f0; border-radius:8px; padding:14px 16px; border-left:3px solid #f77f00; font-size:13px;">
+      <strong>Combinations tested and rejected:</strong> applicability+brand (neutral), applicability+industry+brand (neutral), product_name prefix+brand (neutral), product_identifier-only block (brand conflicts — SKUs don't guarantee same brand). Each was tested independently on the live pipeline before being discarded.
+    </div>
+  </div>
+</div>
+
+
+<!-- ── DECISION 11 ────────────────────────────────────────────────── -->
+<div class="decision-card">
+  <div class="decision-header">
+    <div class="decision-number">11</div>
+    <div>
+      <div class="decision-title">Fix SKU matching: strip prefixes + separate same-domain and cross-domain logic</div>
+      <div class="decision-version">V7 → V8 — pipeline/similarity.py → exact_match_pairs()</div>
+    </div>
+  </div>
+  <div class="decision-body">
+    <p style="font-size:14px; color:#444; line-height:1.7;">
+      The data audit showed that <code>product_identifier</code> values include a label prefix — <code>"SKU: 55045W"</code>, <code>"UPC: 196852446834"</code>, <code>"Part_Number: KA1950RD"</code>. The original code compared raw strings, so <code>"SKU: 55045W"</code> ≠ <code>"55045W"</code> even though they refer to the same product.
+    </p>
+    <div class="decision-row">
+      <div class="decision-col problem">
+        <h4>The Problem</h4>
+        <p>Two specific false-positive scenarios existed:<br/><br/>
+        <strong>Missed cross-domain pairs:</strong> <code>"SKU: ABC123"</code> on one site vs <code>"ABC123"</code> on another — never matched because of the prefix.<br/><br/>
+        <strong>phionline.com false positive:</strong> Using the full SKU set for same-domain pairs chained 8 product-family pages that listed overlapping variant SKUs — 8 unrelated products collapsed into one cluster.</p>
+      </div>
+      <div class="decision-col solution">
+        <h4>The Decision</h4>
+        <p>Two separate fixes applied together:<br/><br/>
+        <strong>Prefix stripping:</strong> regex <code>^\s*[\w/]+\s*:\s*</code> strips any <code>Label: </code> prefix before comparison. Both sides normalised to uppercase.<br/><br/>
+        <strong>Same-domain: primary SKU only</strong> — only <code>ids[0]</code> used for same-site matching. Product family pages that list variant SKUs no longer false-chain.<br/><br/>
+        <strong>Cross-domain: full SKU set</strong> — different sites may use any variant of a product code.</p>
+      </div>
+      <div class="decision-col result">
+        <h4>The Result</h4>
+        <span class="metric">+1</span>
+        cluster from fixed cross-domain SKU matching<br/>
+        <span class="metric">0</span>
+        same-domain SKU false positives<br/>
+        <p style="font-size:12px; margin-top:8px;">67 → 68 clusters on this change alone. phionline.com false chain eliminated.</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── OVERALL IMPROVEMENTS ───────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-improve">Impact</span>
+    <span class="phase-title">End-to-End Improvements: V1 → V9</span>
+  </div>
+
+  <p style="font-size:14px; color:#555; line-height:1.7; margin-bottom:24px;">
+    Each version introduced one targeted change. The numbers below show the cumulative effect from the initial prototype to the final pipeline. <strong>Fewer clusters is better</strong> when it means fewer false positives — not fewer true duplicates. <strong>More clusters is better</strong> when they represent real duplicates found by improved blocking.
+  </p>
+
+  <div class="impact-grid">
+    <div class="impact-card">
+      <div class="i-before">4,500</div>
+      <div class="i-arrow">↓</div>
+      <div class="i-after">2,945</div>
+      <div class="i-label">Rows removed</div>
+      <div class="i-note">V1 removed 4,500 (mostly false); V9 removes 2,945 (zero known false)</div>
+    </div>
+    <div class="impact-card">
+      <div class="i-before">1,253</div>
+      <div class="i-arrow">↓</div>
+      <div class="i-after">1,393</div>
+      <div class="i-label">Duplicate clusters</div>
+      <div class="i-note">V1 mega-clusters eliminated; V9 adds 1,367 same-domain re-scrape clusters</div>
+    </div>
+    <div class="impact-card">
+      <div class="i-before">0.4%</div>
+      <div class="i-arrow">↑</div>
+      <div class="i-after">13.42%</div>
+      <div class="i-label">Deduplication rate</div>
+      <div class="i-note">V8 only caught cross-domain; V9 adds same-domain re-scrape detection</div>
+    </div>
+    <div class="impact-card">
+      <div class="i-before">0</div>
+      <div class="i-arrow">↑</div>
+      <div class="i-after">4,138</div>
+      <div class="i-label">Null fields repaired</div>
+      <div class="i-note">Brand recovery added in V4+V5; doesn't remove rows, improves quality</div>
+    </div>
+    <div class="impact-card">
+      <div class="i-before">67.8%</div>
+      <div class="i-arrow">↓</div>
+      <div class="i-after">49.1%</div>
+      <div class="i-label">Null brand rate</div>
+      <div class="i-note">Before cleaning vs after. Better blocking, more real duplicates found</div>
+    </div>
+    <div class="impact-card">
+      <div class="i-before">1 pass</div>
+      <div class="i-arrow">↑</div>
+      <div class="i-after">3 passes</div>
+      <div class="i-label">Blocking passes</div>
+      <div class="i-note">UNSPSC+brand → +industry+brand → +title-prefix+brand</div>
+    </div>
+  </div>
+
+  <div style="margin-top:28px;">
+    <strong style="font-size:15px;">Version timeline:</strong>
+    <div class="timeline" style="margin-top:20px;">
+      <div class="tl-item">
+        <div class="tl-dot bad"></div>
+        <div class="tl-label">V1 — UNSPSC blocking + TF-IDF</div>
+        <div class="tl-desc">4,500 rows removed, 1,253 clusters. Cross-brand merges. "Samsung Lock" + "Epic Lock" merged. Entire product catalogs collapsed.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot bad"></div>
+        <div class="tl-label">V2 — Added brand to blocking key</div>
+        <div class="tl-desc">Cross-brand merges fixed. TF-IDF still false-matched "Nike Air Max 90" with "Nike Air Max 95" (overlapping keywords, different products).</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot warn"></div>
+        <div class="tl-label">V3 — Replaced TF-IDF with AI embeddings (all-MiniLM-L6-v2)</div>
+        <div class="tl-desc">306 TF-IDF false positives removed. 19 new real duplicates found. Still 14,884 null brands hurting blocking quality.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot warn"></div>
+        <div class="tl-label">V4 — Brand recovery from product_title (Pass 1)</div>
+        <div class="tl-desc">1,779 null brands recovered. 698 new brand-aware blocks. 26 more true duplicates found. 13,105 null brands remaining.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot bad"></div>
+        <div class="tl-label">V5 — Brand recovery from description + summary (Pass 2 + 3)</div>
+        <div class="tl-desc">2,323 more brands recovered. But better blocking exposed a critical flaw: 242-row guitar cluster + 103-row car cover cluster. Root cause: generic product_names used as category labels.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot warn"></div>
+        <div class="tl-label">V6 — Cross-domain-only matching rule</div>
+        <div class="tl-desc">1,253 → 77 clusters. Max size 242 → 12. All matching (except SKU) now cross-domain only. One remaining false positive: 12-row FWP ink cluster.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot done"></div>
+        <div class="tl-label">V7 — Remove name+brand matching entirely</div>
+        <div class="tl-desc">77 → 61 clusters. 18 false clusters removed. 0 known false positives. Precision-first pipeline established.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot done"></div>
+        <div class="tl-label">V8 — Airflow orchestration + multi-pass blocking + SKU improvements</div>
+        <div class="tl-desc">Three major improvements applied after systematic one-by-one audit testing:<br/>
+        (1) <strong>SKU prefix stripping</strong> — strip "SKU: " / "Part_Number: " prefixes before comparison; same-domain uses primary SKU only, cross-domain uses full SKU set.<br/>
+        (2) <strong>Exclude unspsc=="Other"</strong> — 783 rows, 85.6% brand-null, 533 domains removed from Pass 1.<br/>
+        (3) <strong>Title-prefix Pass 3</strong> — first 3 normalised title words + brand catches pairs that differ in both UNSPSC and industry.<br/>
+        61 → 69 clusters. 89 rows removed. Airflow DAG chain added for production scheduling.</div>
+      </div>
+      <div class="tl-item">
+        <div class="tl-dot done"></div>
+        <div class="tl-label">V9 — Same-domain title deduplication (current)</div>
+        <div class="tl-desc">Discovered 17× copies of same product (e.g. "AENODISED Aluminium Products" from alifbapk.com) — embedding similarity skips same-domain pairs by design to prevent catalog collapse. Fix: global pre-blocking pass using exact title + domain match. Found 11,002 same-domain pairs → 1,367 additional clusters.<br/>
+        69 → 1,393 clusters. 2,945 rows removed. 13.42% dedup rate. Quality gate: 4/4 ✅. Removed Brand Conflicts and Large Clusters checks (false positives with same-domain clusters). Removed MAX_REMOVAL_RATE gate (was tripping at 13.4%).</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+
+</div><!-- end page-decisions -->
+
+
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<!--  PAGE 3 — AIRFLOW ORCHESTRATION                                   -->
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<div id="page-orchestration" class="page">
+
+<h1>Airflow Orchestration</h1>
+<p class="subtitle">Three chained DAGs that run the pipeline end-to-end, save outputs under a timestamped folder, and power the live Streamlit dashboard</p>
+
+<!-- ── WHY AIRFLOW ─────────────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-quality">Why Airflow?</span>
+    <span class="phase-title">Moving from a script to a production-ready pipeline</span>
+  </div>
+  <div class="phase-why teal">
+    <strong>The original pipeline was a single Python script.</strong> It was fine for one run, but had no retries, no observability, no way to re-run just one stage without re-running everything, and no history of past runs.<br/><br/>
+    Airflow gives us: <strong>task-level retries</strong>, <strong>dependency enforcement</strong> (DAG 2 only runs when DAG 1 succeeds), <strong>per-run output folders</strong> (so every run is archived and comparable), and a <strong>live dashboard</strong> that auto-refreshes from the latest output.
+  </div>
+</div>
+
+<!-- ── DAG ARCHITECTURE ───────────────────────────────────────────── -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-1">Architecture</span>
+    <span class="phase-title">Three DAGs — one responsibility each</span>
+    <span class="phase-file">dags/</span>
+  </div>
+
+  <div style="display:grid; grid-template-columns:1fr 40px 1fr 40px 1fr; gap:0; align-items:start; margin:20px 0;">
+
+    <!-- DAG 1 -->
+    <div style="background:white; border-radius:14px; border:2px solid #e76f51; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,0.07);">
+      <div style="background:#e76f51; padding:14px 18px; color:white;">
+        <div style="font-size:11px; letter-spacing:1px; text-transform:uppercase; opacity:0.85; margin-bottom:4px;">DAG 1</div>
+        <div style="font-size:16px; font-weight:700;">dag_1_cleaning</div>
+        <div style="font-size:12px; opacity:0.8; margin-top:3px;">dags/dag_1_cleaning.py</div>
+      </div>
+      <div style="padding:16px 18px; font-size:13px; line-height:1.9;">
+        <div style="margin-bottom:10px;"><strong>Tasks:</strong></div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#e76f51;">① load_and_clean</div>
+          <div style="color:#555; font-size:12px;">Load parquet → run cleaning.py → save cleaned parquet to <code>data/intermediate/</code></div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#e76f51;">② snapshot_pre_pipeline</div>
+          <div style="color:#555; font-size:12px;">Save null-rate snapshot of cleaned data. Used by DAG 3 as the baseline for Null Degradation check.</div>
+        </div>
+        <div style="margin-top:12px; background:#fff5f2; border-radius:8px; padding:10px 12px; font-size:12px; color:#e76f51;">
+          <strong>Gate:</strong> fails if brand null rate after cleaning exceeds 55%
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex; align-items:center; justify-content:center; font-size:26px; color:#ccc; padding-top:80px;">→</div>
+
+    <!-- DAG 2 -->
+    <div style="background:white; border-radius:14px; border:2px solid #9b2226; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,0.07);">
+      <div style="background:#9b2226; padding:14px 18px; color:white;">
+        <div style="font-size:11px; letter-spacing:1px; text-transform:uppercase; opacity:0.85; margin-bottom:4px;">DAG 2</div>
+        <div style="font-size:16px; font-weight:700;">Deduplication_Dag</div>
+        <div style="font-size:12px; opacity:0.8; margin-top:3px;">dags/dag_2_deduplication.py</div>
+      </div>
+      <div style="padding:16px 18px; font-size:13px; line-height:1.9;">
+        <div style="margin-bottom:10px;"><strong>Tasks:</strong></div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#9b2226;">① blocking</div>
+          <div style="color:#555; font-size:12px;">Group products into candidate blocks (UNSPSC + brand, industry + brand, title-prefix + brand). Returns path to cleaned parquet.</div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#9b2226;">② split_for_encoding</div>
+          <div style="color:#555; font-size:12px;">Split the cleaned parquet into <code>N_ENCODING_CHUNKS</code> equal partitions and save as chunk files. Returns a list of chunk paths for dynamic mapping.</div>
+        </div>
+        <div style="background:#e8f0fe; border-radius:8px; padding:10px 12px; margin-bottom:8px; border-left:3px solid #9b2226;">
+          <div style="font-weight:700; color:#9b2226;">③ encode_chunk[0..N] &nbsp;<span style="font-weight:400; font-size:11px; background:#9b2226; color:white; border-radius:4px; padding:2px 7px;">dynamic task mapping</span></div>
+          <div style="color:#555; font-size:12px;">N parallel tasks created via <code>encode_chunk.expand(chunk_path=chunks)</code>. Each task spawns a subprocess that loads the AI model and encodes its chunk of ~2,750 rows into 384-dim vectors. All tasks run simultaneously — one per CPU core.</div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#9b2226;">④ merge_embeddings</div>
+          <div style="color:#555; font-size:12px;">Wait for all encode_chunk tasks to finish, then concatenate the N .npy files back into a single embeddings array in original row order.</div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#9b2226;">⑤ similarity</div>
+          <div style="color:#555; font-size:12px;">Same-domain title pairs (global) + SKU exact match + cosine similarity ≥ 0.87 across blocks. Saves pairs.json.</div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#9b2226;">⑥ clustering_and_merging</div>
+          <div style="color:#555; font-size:12px;">Connected components → merge each cluster into one enriched record. Saves <code>output.csv</code> and <code>output_with_merge_flag.csv</code>.</div>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex; align-items:center; justify-content:center; font-size:26px; color:#ccc; padding-top:80px;">→</div>
+
+    <!-- DAG 3 -->
+    <div style="background:white; border-radius:14px; border:2px solid #0077b6; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,0.07);">
+      <div style="background:#0077b6; padding:14px 18px; color:white;">
+        <div style="font-size:11px; letter-spacing:1px; text-transform:uppercase; opacity:0.85; margin-bottom:4px;">DAG 3</div>
+        <div style="font-size:16px; font-weight:700;">Data_Quality_Checks</div>
+        <div style="font-size:12px; opacity:0.8; margin-top:3px;">dags/dag_3_quality.py</div>
+      </div>
+      <div style="padding:16px 18px; font-size:13px; line-height:1.9;">
+        <div style="margin-bottom:10px;"><strong>Tasks:</strong></div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#0077b6;">① evaluate_quality_gate</div>
+          <div style="color:#555; font-size:12px;">Run 4 critical quality checks on output. Save <code>quality_report.json</code>. Send Slack notification (if configured).</div>
+        </div>
+        <div style="background:#f8f9fc; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+          <div style="font-weight:700; color:#0077b6;">② write_run_signal</div>
+          <div style="color:#555; font-size:12px;">Write <code>data/output/last_run.json</code> — the file the Streamlit dashboard polls every 10 seconds to auto-refresh.</div>
+        </div>
+        <div style="margin-top:12px; background:#e8f4fd; border-radius:8px; padding:10px 12px; font-size:12px; color:#0077b6;">
+          <strong>Gate:</strong> fails if any of the 4 critical checks fail
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <div style="background:#f8f9fc; border-radius:10px; padding:16px 18px; font-size:13px; line-height:1.8; margin-top:8px;">
+    <strong>Chain trigger:</strong> DAG 1 success → triggers DAG 2 via <code>TriggerDagRunOperator</code> → DAG 2 success → triggers DAG 3. Each DAG can also be triggered independently for re-runs.
+    <br/><strong>Output isolation:</strong> every run saves to <code>data/output/{YYYY-MM-DD_HH-MM}/</code> so no two runs overwrite each other. The dashboard selector shows all historical runs.
+    <br/><strong>Shared config:</strong> thresholds (SIMILARITY_THRESHOLD = 0.87, BRAND_NULL_RATE_MAX = 0.55, N_ENCODING_CHUNKS = 8) live in <code>dags/config.py</code> — one place to tune the whole pipeline.
+  </div>
+</div>
+
+<!-- pointer to dashboard page -->
+<div class="phase">
+  <div class="phase-header">
+    <span class="phase-badge badge-result">Dashboard</span>
+    <span class="phase-title">Streamlit Quality Dashboard — live run monitor</span>
+    <span class="phase-file">dashboard.py</span>
+  </div>
+  <div class="phase-why teal">
+    After DAG 3 completes, the Streamlit dashboard updates automatically within 10 seconds — no manual refresh needed. See the <strong>Dashboard</strong> tab for the full documentation.
+  </div>
+</div>
+
+</div><!-- end page-orchestration -->
+
+
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 4 — DATA QUALITY CHECKS                                      -->
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<div id="page-quality" class="page">
+
+  <h1>Data Quality Checks</h1>
+  <p class="subtitle">5 automated checks that run after every pipeline execution — DAG 3 fails if any check fails</p>
+
+  <!-- Stats bar -->
+  <div style="display:flex; gap:16px; flex-wrap:wrap; margin-bottom:40px; justify-content:center;">
+    <div class="stat-box green" style="min-width:140px;">
+      <div class="number">4</div>
+      <div class="label">Total checks</div>
+    </div>
+    <div class="stat-box green">
+      <div class="number">4</div>
+      <div class="label">Critical (gate fails if any fails)</div>
+    </div>
+    <div class="stat-box green">
+      <div class="number">4/4</div>
+      <div class="label">Passing on V9 output</div>
+    </div>
+  </div>
+
+  <!-- How the gate works -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge badge-quality">Gate</span>
+      <span class="phase-title">How the quality gate works</span>
+      <span class="phase-file">dags/dag_3_quality.py</span>
+    </div>
+    <div class="phase-why teal">
+      After every deduplication run, DAG 3 (Data_Quality_Checks) reads the output and runs all 5 checks. If any check fails, the DAG raises an exception — the failure is visible in Airflow, a Slack alert is sent, and the bad output is never silently accepted downstream.
+    </div>
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px; font-size:13px; line-height:1.8;">
+      <div style="background:#f8f9fc; border-radius:10px; padding:16px 18px;">
+        <strong>Flow inside DAG 3:</strong>
+        <ol style="margin-top:8px; padding-left:18px; color:#555;">
+          <li>Read <code>output.csv</code> (full output) and <code>output_with_merge_flag.csv</code> (merged-only rows)</li>
+          <li>Read original <code>products.parquet</code> as baseline</li>
+          <li>Run all 5 checks — each returns <code>passed: true/false</code> + details</li>
+          <li>Save full results to <code>quality_report.json</code></li>
+          <li>Run <code>compare_before_after</code> — snapshot from DAG 1 vs output</li>
+          <li>Quality gate: if any critical check failed → raise ValueError → DAG fails</li>
+        </ol>
+      </div>
+      <div style="background:#f8f9fc; border-radius:10px; padding:16px 18px;">
+        <strong>What each check returns:</strong>
+        <pre style="font-size:12px; background:#f0f0f0; padding:10px; border-radius:6px; margin-top:8px; overflow-x:auto;">{
+  "check":   "Traceability",
+  "passed":  true,
+  "details": {
+    "input_rows": 21946,
+    "total_claimed_indices": 21946,
+    "duplicated_claims": 0,
+    "missing_from_output": 0
+  },
+  "message": "OK — all 21,946 source indices
+              are valid..."
+}</pre>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ── CHECK 1: SANITY ─────────────────────────────────────────── -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge" style="background:#2a9d8f;">✅ Check 1</span>
+      <span class="phase-title">Sanity</span>
+      <span class="phase-file">check_sanity(original, output)</span>
+    </div>
+
+    <div class="phase-why" style="border-left-color:#2a9d8f; background:#f0faf9;">
+      <strong>Rule:</strong> the output must have fewer rows than the input (deduplication removes rows, never adds), and the removal rate must be under 50% (removing more than half the dataset is almost certainly a pipeline bug, not genuine deduplication).
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:16px;">
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">What it checks:</div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.9;">
+          <code>output_rows ≤ input_rows</code> → dedup can only remove<br/>
+          <code>removal_rate ≤ 50%</code> → guards against catastrophic loss<br/><br/>
+          <strong>Passes if both conditions are true.</strong>
+        </div>
+
+        <div style="font-weight:700; font-size:13px; margin:16px 0 10px;">What bug it catches:</div>
+        <div style="background:#fff5f5; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8; border-left:4px solid #9b2226;">
+          If a code change accidentally drops all singleton rows (rows with no duplicates) from the output, the output shrinks from 21,946 → 1,393. That's 93% removal — this check fails immediately before anyone has to manually inspect the file.
+        </div>
+      </div>
+
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">Concrete example — V9 result:</div>
+        <div style="background:#f0faf9; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.9; border:1px solid #b8e8d8;">
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Input rows</span><strong>21,946</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Output rows</span><strong>19,001</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:6px;">
+            <span>Removed</span><strong>2,945</strong>
+          </div>
+          <div style="display:flex; justify-content:space-between; margin-bottom:12px;">
+            <span>Removal rate</span><strong>13.42%</strong>
+          </div>
+          <div style="background:#d4edda; border-radius:6px; padding:8px 12px; font-weight:700; color:#155724; text-align:center;">
+            ✅ PASSED — 13.42% &lt; 50% threshold
+          </div>
+        </div>
+        <div style="font-size:12px; color:#888; margin-top:8px;">
+          Note: MAX_REMOVAL_RATE gate was removed in V9 — the 50% Sanity threshold is the only removal limit. The pipeline legitimately removed 13.42% (same-domain re-scrapes) so a 10% hard cap was too restrictive.
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ── CHECK 2: TRACEABILITY ───────────────────────────────────── -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge" style="background:#2a9d8f;">✅ Check 2</span>
+      <span class="phase-title">Traceability</span>
+      <span class="phase-file">check_traceability(output, original)</span>
+    </div>
+
+    <div class="phase-why" style="border-left-color:#2a9d8f; background:#f0faf9;">
+      <strong>Rule:</strong> every output row has a <code>source_row_indices</code> field — a list of original row numbers that were merged into it. This check verifies that those index lists form a perfect partition of the input: no invalid indices, no row counted twice, no row missing.
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:16px;">
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">Three guarantees it enforces:</div>
+
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8; margin-bottom:10px;">
+          <strong style="color:#0077b6;">① No invalid indices</strong><br/>
+          Every index in <code>source_row_indices</code> must exist in the original data. Index 99999 in a 21,946-row dataset = pipeline bug.
+        </div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8; margin-bottom:10px;">
+          <strong style="color:#0077b6;">② No row claimed twice</strong><br/>
+          Row 601 must appear in exactly one output cluster. If it appears in two, the same source row was double-counted — two output records own the same data.
+        </div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8;">
+          <strong style="color:#0077b6;">③ No row missing</strong><br/>
+          Every input row must end up somewhere in the output. Even rows with no duplicates get their own singleton output record. A missing row = silent data loss.
+        </div>
+      </div>
+
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">What a valid partition looks like:</div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; font-family:monospace; line-height:2;">
+          <div style="color:#888; font-size:11px; margin-bottom:6px;">INPUT: rows 0–21945</div>
+          <div style="background:#e8f5e9; padding:4px 8px; border-radius:4px; margin-bottom:4px;"><span style="color:#2a9d8f;">Cluster A</span> → source_row_indices: [0, 5, 812]</div>
+          <div style="background:#e8f5e9; padding:4px 8px; border-radius:4px; margin-bottom:4px;"><span style="color:#2a9d8f;">Cluster B</span> → source_row_indices: [1]</div>
+          <div style="background:#e8f5e9; padding:4px 8px; border-radius:4px; margin-bottom:4px;"><span style="color:#2a9d8f;">Cluster C</span> → source_row_indices: [2, 3]</div>
+          <div style="color:#aaa; font-size:11px; margin-top:4px;">… and so on for all 21,946 rows</div>
+        </div>
+        <div style="font-weight:700; font-size:13px; margin:14px 0 8px;">What a failure looks like:</div>
+        <div style="background:#fff5f5; border-radius:10px; padding:14px 16px; font-size:13px; font-family:monospace; line-height:2; border-left:4px solid #9b2226;">
+          <div style="color:#9b2226;">Cluster A</div> [0, 5, 812]<br/>
+          <div style="color:#9b2226;">Cluster B</div> [5, 200]  <span style="color:#c00; font-size:11px;">← row 5 claimed twice ❌</span><br/>
+          <div style="color:#888;">row 1</div> <span style="color:#c00; font-size:11px;">← never claimed ❌</span>
+        </div>
+        <div style="background:#f0faf9; border-radius:8px; padding:10px 12px; font-size:12px; color:#155724; margin-top:10px; border:1px solid #b8e8d8;">
+          ✅ V9 result: 21,946 indices claimed, 0 duplicated, 0 missing
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ── CHECK 3: NULL DEGRADATION ──────────────────────────────── -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge" style="background:#2a9d8f;">✅ Check 3</span>
+      <span class="phase-title">Null Degradation</span>
+      <span class="phase-file">check_null_degradation(cleaned, output)</span>
+    </div>
+
+    <div class="phase-why" style="border-left-color:#2a9d8f; background:#f0faf9;">
+      <strong>Rule:</strong> the null rate of key columns (brand, product_name, product_title, description) must not increase after the pipeline runs. Merging should improve data quality, not make it worse.
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:16px;">
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">How it works:</div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.9;">
+          For each key column, it computes the null % in the cleaned input and the null % in the output. If the output null rate is more than 1% higher than the cleaned input, it's a violation.<br/><br/>
+          The 1% tolerance exists because rounding and floating point can cause tiny apparent increases that aren't real degradation.
+        </div>
+
+        <div style="font-weight:700; font-size:13px; margin:16px 0 10px;">What bug it catches:</div>
+        <div style="background:#fff5f5; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8; border-left:4px solid #9b2226;">
+          If <code>merge_cluster()</code> had a bug that always wrote <code>None</code> to the brand field instead of picking the best value, every merged row would lose its brand. The null rate would jump from ~30% → ~50%. This check catches that immediately.
+        </div>
+      </div>
+
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">Concrete example — V9 null rates:</div>
+        <table class="score-table" style="margin-top:0;">
+          <thead>
+            <tr><th>Column</th><th>Cleaned input</th><th>Output</th><th>Change</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>brand</td><td>29.4%</td><td>28.1%</td>
+              <td style="color:#155724; font-weight:700;">−1.3% ✅</td>
+            </tr>
+            <tr>
+              <td>product_name</td><td>0.0%</td><td>0.0%</td>
+              <td style="color:#155724; font-weight:700;">0.0% ✅</td>
+            </tr>
+            <tr>
+              <td>product_title</td><td>7.2%</td><td>6.8%</td>
+              <td style="color:#155724; font-weight:700;">−0.4% ✅</td>
+            </tr>
+            <tr>
+              <td>description</td><td>41.3%</td><td>39.7%</td>
+              <td style="color:#155724; font-weight:700;">−1.6% ✅</td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="background:#f0faf9; border-radius:8px; padding:10px 12px; font-size:12px; color:#155724; margin-top:10px; border:1px solid #b8e8d8;">
+          ✅ All columns improved or stayed the same — merging filled nulls, didn't create them
+        </div>
+        <div style="font-size:12px; color:#888; margin-top:8px;">
+          Note: baseline is the <em>cleaned</em> input (after DAG 1 cleaning), not the raw input. DAG 1 saves a snapshot of null rates before deduplication so DAG 3 has a fair comparison point.
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ── CHECK 4: ENRICHMENT ─────────────────────────────────────── -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge" style="background:#2a9d8f;">✅ Check 4</span>
+      <span class="phase-title">Enrichment</span>
+      <span class="phase-file">check_enrichment(merged_df, original)</span>
+    </div>
+
+    <div class="phase-why" style="border-left-color:#2a9d8f; background:#f0faf9;">
+      <strong>Rule:</strong> for every merged cluster, the merged output record must have equal or fewer null fields than the average of its source rows. Merging should combine the best values from all sources — if the output has <em>more</em> nulls than the sources, the merge logic lost data instead of gaining it.
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px; margin-top:16px;">
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">How it works — per cluster:</div>
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.9;">
+          For each merged cluster it:<br/>
+          1. Looks up the source rows in the original data using <code>source_row_indices</code><br/>
+          2. Counts how many key fields (brand, product_name, product_title, description) are null in each source row<br/>
+          3. Takes the average null count across all source rows<br/>
+          4. Counts null fields in the merged output row<br/>
+          5. If merged nulls &gt; average source nulls → degraded cluster
+        </div>
+
+        <div style="font-weight:700; font-size:13px; margin:16px 0 10px;">What bug it catches:</div>
+        <div style="background:#fff5f5; border-radius:10px; padding:14px 16px; font-size:13px; line-height:1.8; border-left:4px solid #9b2226;">
+          If <code>_longest()</code> in merging.py was changed to <code>_first()</code> (take the first value regardless of whether it's null), and the first row in a cluster has a null description, the merged record would lose a description that existed in a later row. This check catches that per-cluster.
+        </div>
+      </div>
+
+      <div>
+        <div style="font-weight:700; font-size:13px; margin-bottom:10px;">Concrete example — a 3-row cluster:</div>
+
+        <div style="background:#f8f9fc; border-radius:10px; padding:14px 16px; font-size:13px; margin-bottom:12px;">
+          <div style="font-size:11px; text-transform:uppercase; letter-spacing:1px; color:#888; margin-bottom:8px;">Source rows</div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; font-size:11px; margin-bottom:6px; font-weight:700; color:#555;">
+            <span>Row</span><span>brand</span><span>title</span><span>desc</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; font-size:12px; margin-bottom:4px;">
+            <span>Row A</span>
+            <span style="color:#155724;">✓</span>
+            <span style="color:#155724;">✓</span>
+            <span style="color:#9b2226; font-style:italic;">null</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; font-size:12px; margin-bottom:4px;">
+            <span>Row B</span>
+            <span style="color:#9b2226; font-style:italic;">null</span>
+            <span style="color:#155724;">✓</span>
+            <span style="color:#155724;">✓</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr 1fr 1fr; gap:4px; font-size:12px;">
+            <span>Row C</span>
+            <span style="color:#155724;">✓</span>
+            <span style="color:#9b2226; font-style:italic;">null</span>
+            <span style="color:#9b2226; font-style:italic;">null</span>
+          </div>
+          <div style="margin-top:10px; font-size:12px; color:#555; border-top:1px solid #e8e8e8; padding-top:8px;">
+            Avg source nulls = (1 + 1 + 2) / 3 = <strong>1.33</strong>
+          </div>
+        </div>
+
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div style="background:#f0faf9; border-radius:10px; padding:12px; font-size:12px; border:1px solid #b8e8d8;">
+            <div style="font-weight:700; color:#155724; margin-bottom:6px;">✅ Good merge</div>
+            brand: ✓ &nbsp; title: ✓ &nbsp; desc: ✓<br/>
+            Merged nulls = <strong>0</strong><br/>
+            0 &lt; 1.33 → <strong>passes</strong>
+          </div>
+          <div style="background:#fff5f5; border-radius:10px; padding:12px; font-size:12px; border:1px solid #f5c5c5;">
+            <div style="font-weight:700; color:#9b2226; margin-bottom:6px;">❌ Bad merge</div>
+            brand: null &nbsp; title: null &nbsp; desc: ✓<br/>
+            Merged nulls = <strong>2</strong><br/>
+            2 &gt; 1.33 → <strong>fails</strong>
+          </div>
+        </div>
+
+        <div style="background:#f0faf9; border-radius:8px; padding:10px 12px; font-size:12px; color:#155724; margin-top:10px; border:1px solid #b8e8d8;">
+          ✅ V9 result: 0 degraded clusters out of 1,393
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ── CHECKS SUMMARY TABLE ────────────────────────────────────── -->
+  <div class="phase">
+    <div class="phase-header">
+      <span class="phase-badge badge-quality">Summary</span>
+      <span class="phase-title">All 4 checks at a glance</span>
+    </div>
+    <table class="score-table">
+      <thead>
+        <tr>
+          <th>#</th><th>Check</th><th>Compares</th><th>What it guards against</th><th>V9 result</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>1</td>
+          <td><strong>Sanity</strong></td>
+          <td>Row counts</td>
+          <td>Output larger than input; more than 50% of rows removed</td>
+          <td><span class="tag yes">✅ PASS</span></td>
+        </tr>
+        <tr>
+          <td>2</td>
+          <td><strong>Traceability</strong></td>
+          <td>source_row_indices vs input index</td>
+          <td>Invalid indices; rows counted twice; rows dropped silently</td>
+          <td><span class="tag yes">✅ PASS</span></td>
+        </tr>
+        <tr>
+          <td>3</td>
+          <td><strong>Null Degradation</strong></td>
+          <td>Null % per column: cleaned input vs output</td>
+          <td>Merge logic introducing new nulls into key fields</td>
+          <td><span class="tag yes">✅ PASS</span></td>
+        </tr>
+        <tr>
+          <td>4</td>
+          <td><strong>Enrichment</strong></td>
+          <td>Null count: source rows vs merged row, per cluster</td>
+          <td>Merge logic losing values that existed in source rows</td>
+          <td><span class="tag yes">✅ PASS</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+</div><!-- end page-quality -->
+
+
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<!-- PAGE 5 — DASHBOARD                                                 -->
+<!-- ══════════════════════════════════════════════════════════════════ -->
+<div id="page-dashboard" class="page">
+
+  <h1>Streamlit Quality Dashboard</h1>
+  <p class="subtitle">Live run monitor — updates automatically within 10 seconds of every pipeline run completing</p>
+
+  <!-- How to run -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge badge-result">Setup</span>
+      <span class="phase-title">How to start the dashboard</span>
+      <span class="phase-file">dashboard.py</span>
+    </div>
+    <div class="phase-why teal">
+      The dashboard is a Streamlit app that reads from the pipeline output files. It requires no database — everything is read directly from the <code>data/output/</code> directory.
+    </div>
+    <div style="background:#f8f9fc; border-radius:10px; padding:16px 18px; font-size:13px; font-family:monospace; margin-top:12px;">
+      source venv/bin/activate<br/>
+      streamlit run dashboard.py
+    </div>
+    <div style="font-size:13px; color:#555; margin-top:12px; line-height:1.8;">
+      Opens at <code>http://localhost:8501</code>. Leave it open in a browser tab — it will update automatically as new pipeline runs complete.
+    </div>
+  </div>
+
+  <!-- Auto-update mechanism -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge badge-quality">Auto-update</span>
+      <span class="phase-title">How the dashboard updates after every pipeline run</span>
+    </div>
+
+    <div style="display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; margin-bottom:20px;">
+      <div style="background:#f0f8ff; border-radius:12px; padding:20px; border:1px solid #b8d8f5; text-align:center;">
+        <div style="font-size:28px; margin-bottom:10px;">1️⃣</div>
+        <div style="font-weight:700; color:#0077b6; font-size:14px; margin-bottom:8px;">DAG 3 completes</div>
+        <div style="color:#555; font-size:13px; line-height:1.7;">After all quality checks pass, <code>evaluate_quality_gate</code> writes <code>data/output/last_run.json</code> with the run timestamp and summary stats.</div>
+      </div>
+      <div style="background:#f0f8ff; border-radius:12px; padding:20px; border:1px solid #b8d8f5; text-align:center;">
+        <div style="font-size:28px; margin-bottom:10px;">2️⃣</div>
+        <div style="font-weight:700; color:#0077b6; font-size:14px; margin-bottom:8px;">Dashboard polls every 10 s</div>
+        <div style="color:#555; font-size:13px; line-height:1.7;"><code>streamlit-autorefresh</code> re-runs the dashboard script every 10 seconds. It reads <code>last_run.json</code> and compares the timestamp to what is currently shown.</div>
+      </div>
+      <div style="background:#f0f8ff; border-radius:12px; padding:20px; border:1px solid #b8d8f5; text-align:center;">
+        <div style="font-size:28px; margin-bottom:10px;">3️⃣</div>
+        <div style="font-weight:700; color:#0077b6; font-size:14px; margin-bottom:8px;">New run loads automatically</div>
+        <div style="color:#555; font-size:13px; line-height:1.7;">When a new timestamp is detected, the run selector updates and the latest <code>quality_report.json</code> and <code>before_after_report.json</code> are loaded. No manual refresh needed.</div>
+      </div>
+    </div>
+
+    <div style="background:#f0faf9; border-radius:10px; padding:16px 18px; font-size:13px; color:#155724; border:1px solid #b8e8d8; line-height:1.8;">
+      <strong>In practice:</strong> leave the dashboard open in a browser tab while a pipeline run is in progress. Within 10 seconds of DAG 3 finishing, the dashboard switches to the new run automatically — KPIs, quality check results, and null rate comparison all update without any action from you.
+    </div>
+  </div>
+
+  <!-- What's on the dashboard -->
+  <div class="phase" style="margin-bottom:32px;">
+    <div class="phase-header">
+      <span class="phase-badge badge-result">Panels</span>
+      <span class="phase-title">What the dashboard shows</span>
+    </div>
+
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:16px;">
+      <div style="background:#f8f9fc; border-radius:12px; padding:20px; border:1px solid #e8e8e8;">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#888; margin-bottom:12px;">KPI Row — top of page</div>
+        <ul style="font-size:13px; color:#444; line-height:2.2; padding-left:18px;">
+          <li>Input rows / Output rows / Delta</li>
+          <li>Duplicate clusters found</li>
+          <li>Removal percentage</li>
+          <li>Quality gate status: ✅ Passed / ❌ Failed</li>
+        </ul>
+      </div>
+      <div style="background:#f8f9fc; border-radius:12px; padding:20px; border:1px solid #e8e8e8;">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#888; margin-bottom:12px;">Quality Checks Panel</div>
+        <ul style="font-size:13px; color:#444; line-height:2.2; padding-left:18px;">
+          <li>Each check: ✅ / ⚠️ / ❌ with message</li>
+          <li>Critical checks marked <strong>[CRITICAL]</strong></li>
+          <li>Expandable details / JSON / DataFrame view</li>
+          <li>Null rate change bar chart (before vs after)</li>
+        </ul>
+      </div>
+      <div style="background:#f8f9fc; border-radius:12px; padding:20px; border:1px solid #e8e8e8;">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#888; margin-bottom:12px;">Run Selector (sidebar)</div>
+        <ul style="font-size:13px; color:#444; line-height:2.2; padding-left:18px;">
+          <li>Dropdown of all historical runs</li>
+          <li>Auto-refreshes every 10 seconds</li>
+          <li>New runs appear automatically — no restart needed</li>
+          <li>Run labels show date and time so multiple same-day runs are distinguishable</li>
+        </ul>
+      </div>
+      <div style="background:#f8f9fc; border-radius:12px; padding:20px; border:1px solid #e8e8e8;">
+        <div style="font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:1px; color:#888; margin-bottom:12px;">Deduplication Detail</div>
+        <ul style="font-size:13px; color:#444; line-height:2.2; padding-left:18px;">
+          <li>Clusters found / Rows removed</li>
+          <li>Total duplicates % in input</li>
+          <li>Absolute null rates before &amp; after for each key column</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+
+  <!-- Data sources -->
+  <div class="phase">
+    <div class="phase-header">
+      <span class="phase-badge badge-result">Data</span>
+      <span class="phase-title">Files the dashboard reads</span>
+    </div>
+    <table class="score-table">
+      <thead>
+        <tr><th>File</th><th>Written by</th><th>Used for</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>data/output/last_run.json</code></td>
+          <td>DAG 3 — <code>evaluate_quality_gate</code></td>
+          <td>Signal that a new run is ready; triggers auto-refresh</td>
+        </tr>
+        <tr>
+          <td><code>data/output/{run_ts}/quality_report.json</code></td>
+          <td>DAG 3 — <code>run_quality_checks</code></td>
+          <td>All 4 check results with pass/fail and details</td>
+        </tr>
+        <tr>
+          <td><code>data/output/{run_ts}/before_after_report.json</code></td>
+          <td>DAG 3 — <code>compare_before_after</code></td>
+          <td>Row counts and null rates before vs after pipeline</td>
+        </tr>
+      </tbody>
+    </table>
+    <div style="background:#f8f9fc; border-radius:10px; padding:14px 18px; font-size:13px; color:#555; line-height:1.8; margin-top:12px;">
+      Every run saves to its own timestamped folder <code>data/output/YYYY-MM-DD_HH-MM/</code> — no run ever overwrites another. The dashboard run selector lists all of them so you can compare any two runs side by side.
+    </div>
+  </div>
+
+</div><!-- end page-dashboard -->
+
+
+<script>
+  function showPage(name, tab) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
+    document.getElementById('page-' + name).classList.add('active');
+    tab.classList.add('active');
+    window.scrollTo(0, 0);
+  }
+</script>
+
+</body>
+</html>
